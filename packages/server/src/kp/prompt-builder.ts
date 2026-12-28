@@ -31,6 +31,7 @@ export interface BuildKpMessagesInput {
   recentCheckResults?: CheckResult[];
   extraDirectives?: string[];
   useStructuredTagsInstruction: boolean;
+  narrativeOnly?: boolean;
 }
 
 export function buildKpChatMessages(input: BuildKpMessagesInput): ChatMessage[] {
@@ -144,33 +145,20 @@ export function buildKpChatMessages(input: BuildKpMessagesInput): ChatMessage[] 
     .map((it) => `${it.id}:${it.name}`)
     .join(', ');
 
-  const outputFormatInstruction = useStructuredTagsInstruction
+  const outputFormatInstruction = input.narrativeOnly
+    ? '仅输出 <narrative>完整的玩家可见叙事</narrative>，不要调用工具、输出补丁或复述后台指令。'
+    : useStructuredTagsInstruction
     ? `
-【强制输出格式（严格遵守 XML 分段标签，严禁在 <narrative> 中泄露思考或后台数据）】
-<kp_thought>
-你的幕后推演：核对时间、地点拓扑、NPC 隐藏动机、是否需要暗骰或明骰、以及需要修改的状态补丁。玩家完全看不到这里。
-</kp_thought>
-<state_patch>
-{"advanceMinutes": 10, "moveToLocationId": "", "setFlags": {}, "grantClueIds": [], "grantItemIds": [], "grantCustomItems": [], "unlockLocationIds": []}
-</state_patch>
-<kp_actions>
-{"requestPublicCheck": null, "requestSecretChecks": []}
-</kp_actions>
-<narrative>
-写给调查员的沉浸式中文跑团叙事（严格遵守调查员第一/第二人称有限感官视角，严禁替玩家掷骰或代做决定）。
-</narrative>
-<suggested_actions>
-["建议行动1", "建议行动2", "建议行动3"]
-</suggested_actions>
-注意：
-- 每回合若时间流逝、地点移动、调查员拿取物品（普通物品可放 grantCustomItems: [{"name":"名称","description":"简述","category":"document|tool|misc"}]）或确认线索，请务必写入 <state_patch>。
-- 如果需要玩家进行明骰检定，在 <kp_actions> 填入 requestPublicCheck（含 actorId, actorName, kind, skillId, skillName, targetValue, difficulty, reason），并在 <narrative> 中铺垫到检定前夕暂停，等待引擎结算。
-- 严禁编造任何 1D100 骰子点数！骰子结果只由系统引擎提供。`
+【输出顺序】先写正文，再按需记录本回合变化。无变化时省略对应标签。
+<narrative>调查员能感知的中文叙事。需要明骰时写到检定前夕暂停。</narrative>
+<state_patch>{"advanceMinutes": 10, "grantItemIds": [], "grantCustomItems": [], "grantClueIds": []}</state_patch>
+<kp_actions>{"requestPublicCheck": null, "requestSecretChecks": []}</kp_actions>
+- 时间、地点、物品和线索的增量写入 state_patch。普通物品用 grantCustomItems: [{"name":"名称","description":"简述","category":"document"}]。
+- 检定需提供 actorId, actorName, kind, skillId, skillName, targetValue, difficulty, reason，按规则设置 pushable 和 canSpendLuck。`
     : `
 【工具与分段协议】
-- 只要本回合发生了时间流逝（哪怕几分钟）、地点切换、拿到随身物品（目录外普通物品可填 grantCustomItems）、或确认了新线索，请调用 apply_state_patch 及时更新状态。
-- 你可以调用 apply_state_patch / request_public_check / perform_secret_check 工具，并尽量同时输出 <narrative>...</narrative> 玩家可见叙事与 <suggested_actions>["..."]</suggested_actions>（若本轮仅调用工具未输出正文，引擎会自动续传结果请你补写叙事）。
-- 严禁自己编造 1D100 骰子点数！明骰请调用 request_public_check 暂停等待玩家掷骰；暗骰请调用 perform_secret_check。`;
+- 先输出 <narrative>玩家可见的完整叙事</narrative>，再用 apply_state_patch 记录本回合时间、地点、物品、线索等变化。若只能调用工具，先在 playerNarrative 参数写正文。
+- 明骰用 request_public_check，写到检定前夕暂停。暗骰用 perform_secret_check，等待引擎返回结果。`;
 
   const systemPrompt = [
     `你是运行在 CoC 7th 确定性引擎上的专业守秘人（KP），正在为单人玩家主持《${pack.manifest.title}》（时代：${pack.manifest.era}）。`,
@@ -178,7 +166,8 @@ export function buildKpChatMessages(input: BuildKpMessagesInput): ChatMessage[] 
 1. 严格守住调查员的有限感官视角（POV），绝不在叙事中剧透尚未解锁的真相、未来幕次内容、其他角色私密或暗骰具体数值。
 2. 绝不自行掷骰或心算扣血/扣 SAN，所有随机判定必须通过工具或 <kp_actions> 交给规则引擎。
 3. 群战简化模式当前为：${state.cinemaCombatEnabled ? '开启（杂兵群叙事化处理，仅主角与关键头目走完整检定）' : '关闭（标准 CoC 7th 逐轮战斗）'}。
-4. 模组文风指南：${pack.rules.kpStyleGuidelines.join('；') || '冷静克制的克苏鲁悬疑调查质感，注重时代细节与感官氛围。'}`,
+4. 玩家只能看见正文，后台面板不能代替描写。先写出每件新物品的外观、来处和取得过程以及新线索如何被发现，再登记变化；不得提前结算依赖检定成败的收获。使用 Markdown，不写 HTML 或行动选项。
+5. 模组文风指南：${pack.rules.kpStyleGuidelines.join('；') || '冷静克制的克苏鲁悬疑调查质感，注重时代细节与感官氛围。'}`,
     lockedTerms.length > 0
       ? `【当前绝对禁词（未解锁，严禁在 <narrative> 中出现或暗示）】：${lockedTerms.join('、')}`
       : '',
@@ -239,10 +228,10 @@ HP: ${inv.derived.hp}/${inv.derived.hpMax} | MP: ${inv.derived.mp}/${inv.derived
           r.request.visibility === 'secret'
             ? '【暗骰结果-仅KP可见，严禁向玩家报数字】'
             : '【明骰结算结果】';
-        return `${tag} ${r.request.actorName} ${r.request.skillName}(目标${r.effectiveThreshold}/${r.request.difficulty}) 掷出 ${r.rolledValue} → ${r.outcomeLevel} (${r.success ? '成功' : '失败'}${r.luckSpent ? `，消耗幸运${r.luckSpent}` : ''}${r.sanLost !== undefined ? `，SAN损失${r.sanLost}` : ''})`;
+        return `${tag} ${r.request.actorName} ${r.request.skillName}（${r.request.reason}）(目标${r.effectiveThreshold}/${r.request.difficulty}) 掷出 ${r.rolledValue} → ${r.outcomeLevel} (${r.success ? '成功' : '失败'}${r.luckSpent ? `，消耗幸运${r.luckSpent}` : ''}${r.sanLost !== undefined ? `，SAN损失${r.sanLost}` : ''})`;
       })
       .join('\n');
-    finalUserPrompt = `${userInput}\n\n${checkSummary}\n请严格依据上述不可篡改的引擎检定结果继续演绎。`;
+    finalUserPrompt = `${userInput}\n\n${checkSummary}\n请严格依据上述引擎结果继续演绎。已扣除的 SAN 和幸运不要重复扣除。`;
   }
 
   chatMessages.push({ role: 'user', content: finalUserPrompt });

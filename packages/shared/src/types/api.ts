@@ -58,6 +58,7 @@ export const PublicLlmConfigViewSchema = z.object({
   toolMode: ToolModeSchema,
   temperature: z.number(),
   maxTokens: z.number().int(),
+  timeoutMs: z.number().int(),
   stateSyncIntervalTurns: z.number().int().min(0).max(50).optional(),
 });
 export type PublicLlmConfigView = z.infer<typeof PublicLlmConfigViewSchema>;
@@ -261,6 +262,11 @@ export const PublicSessionStateSchema = z.object({
   maps: PublicMapStateSchema,
   companions: z.array(PublicCompanionViewSchema),
   visibleTrackers: z.array(PublicTrackerViewSchema),
+  pendingRoll: z.object({
+    result: CheckResultSchema,
+    originalValue: z.number().optional(),
+    luckCost: z.number().optional(),
+  }).optional(),
   pendingPublicCheck: CheckRequestSchema.nullable(),
   /** Whether the latest KP turn can be cleanly regenerated via POST /reroll. */
   canReroll: z.boolean().optional(),
@@ -320,8 +326,8 @@ export type TravelActionRequest = z.infer<typeof TravelActionRequestSchema>;
 
 export const ResolvePublicCheckRequestSchema = z.object({
   checkId: z.string().min(1),
-  action: z.enum(['roll', 'spend_luck', 'push']),
-  /** Required when action === 'spend_luck'. */
+  action: z.enum(['roll', 'spend_luck', 'push', 'confirm']),
+  /** Optional client quote. The server validates the exact cost against the saved roll. */
   luckAmount: z.number().int().min(1).optional(),
   /** Optional player narrative justification when action === 'push'. */
   pushJustification: z.string().max(500).optional(),
@@ -386,7 +392,6 @@ export const SseTurnEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('state_synced'),
     state: PublicSessionStateSchema,
-    suggestedActions: z.array(z.string()).default([]),
   }),
   z.object({
     type: z.literal('error'),

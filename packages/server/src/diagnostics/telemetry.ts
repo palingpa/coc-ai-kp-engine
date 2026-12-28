@@ -67,9 +67,8 @@ export function redactPreviewForDiagnostics(
   if (!rawText || !rawText.trim()) return undefined;
   let cleaned = rawText
     .replace(/<kp_thought>[\s\S]*?<\/kp_thought>/gi, '[kp_thought omitted]')
-    .replace(/<kp_actions>[\s\S]*?<\/kp_actions>/gi, '')
+    .replace(/<(\w+_actions)>[\s\S]*?<\/\1>/gi, '')
     .replace(/<state_patch>[\s\S]*?<\/state_patch>/gi, '')
-    .replace(/<suggested_actions>[\s\S]*?<\/suggested_actions>/gi, '')
     .replace(/<\/?narrative>/gi, '')
     .replace(/<\/?pl1_narrative>/gi, '')
     .replace(/\s+/g, ' ')

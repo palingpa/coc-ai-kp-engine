@@ -146,7 +146,7 @@ export function DebugDiagnosticsDrawer({
     >
       <aside className="archive-panel flex h-full w-full max-w-xl flex-col border-l border-[#3a3122] shadow-2xl">
         {/* Drawer Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-[#22303a] bg-[#0b1014]/95 px-5 py-4">
+        <div className="flex items-center justify-between gap-3 border-b dossier-inset px-5 py-4">
           <div className="flex items-center gap-3 min-w-0">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-[#c9a66b]/45 bg-[#c9a66b]/12 text-[#c9a66b]">
               <Terminal className="h-4 w-4" />
@@ -172,7 +172,7 @@ export function DebugDiagnosticsDrawer({
         </div>
 
         {/* Zero-spoiler shield & toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1d2a33] bg-[#0c1217] px-5 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b dossier-inset px-5 py-2.5">
           <span className="inline-flex items-center gap-1.5 text-[11px] text-[#8ad8b0]">
             <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#38e08e]" />
             零剧透保障：绝不含 KP 内部思考、暗骰原值或未解锁剧情
@@ -224,7 +224,7 @@ export function DebugDiagnosticsDrawer({
               正在读取会话诊断遥测...
             </div>
           ) : logs.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-[#243440] py-14 text-center text-xs text-[#798a96]">
+            <div className="rounded-lg border border-dashed border-[#243440] py-14 text-center text-xs text-[var(--ink-muted)]">
               <Terminal className="mx-auto mb-2 h-6 w-6 opacity-50" />
               <div>暂无本会话的诊断记录</div>
               <p className="mt-1 text-[11px] text-[#647682]">

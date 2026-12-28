@@ -19,6 +19,7 @@ import {
   Link2,
   Loader2,
   Map as MapIcon,
+  NotebookPen,
   Radio,
   RefreshCw,
   RotateCcw,
@@ -34,7 +35,6 @@ import {
 } from 'lucide-react';
 import {
   COC7_SKILLS,
-  type CheckResult,
   type NarrativeMessage,
   type PublicClueCard,
   type PublicLlmConfigView,
@@ -52,6 +52,7 @@ import {
 } from '../utils/coc7';
 import { CompanionPagerPanel } from './CompanionPagerPanel';
 import { DebugDiagnosticsDrawer } from './DebugDiagnosticsDrawer';
+import { MemoBoard } from './MemoBoard';
 import { ActivePublicCheckCard, CheckResultCard } from './DiceRollModalCard';
 import { InteractiveMap } from './InteractiveMap';
 import { MarkdownText } from './MarkdownText';
@@ -69,13 +70,6 @@ interface GameWorkspaceProps {
   onExitToHall: () => void;
 }
 
-const GENERIC_QUICK_ACTIONS = [
-  '仔细观察四周环境',
-  '搜查可疑物件与文书',
-  '与在场人员交谈打听',
-  '整理目前已收集的线索',
-];
-
 export function GameWorkspace({
   session,
   tokenStats,
@@ -87,7 +81,7 @@ export function GameWorkspace({
   onExitToHall,
 }: GameWorkspaceProps) {
   const [leftTab, setLeftTab] = useState<'skills' | 'inventory' | 'pager'>('skills');
-  const [rightTab, setRightTab] = useState<'map' | 'clues'>('map');
+  const [rightTab, setRightTab] = useState<'map' | 'clues' | 'memo'>('map');
   const [branchModalOpen, setBranchModalOpen] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [diagnosticIssueAlert, setDiagnosticIssueAlert] = useState(false);
@@ -111,8 +105,6 @@ export function GameWorkspace({
     speakerRole: 'kp' | 'companion' | 'system';
     content: string;
   } | null>(null);
-  const [suggestedActions, setSuggestedActions] = useState<string[]>([]);
-  const [lastFailedCheckResult, setLastFailedCheckResult] = useState<CheckResult | null>(null);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [optimisticPlayerMsg, setOptimisticPlayerMsg] = useState<string | null>(null);
 
@@ -155,18 +147,6 @@ export function GameWorkspace({
     optimisticPlayerMsg,
   ]);
 
-  // Clear lastFailedCheckResult when pendingPublicCheck disappears or changes
-  useEffect(() => {
-    if (!session.pendingPublicCheck) {
-      setLastFailedCheckResult(null);
-    } else if (
-      lastFailedCheckResult &&
-      lastFailedCheckResult.checkId !== session.pendingPublicCheck.checkId
-    ) {
-      setLastFailedCheckResult(null);
-    }
-  }, [session.pendingPublicCheck, lastFailedCheckResult]);
-
   const handleTurnStreamEvent = useCallback(
     (event: SseTurnEvent) => {
       switch (event.type) {
@@ -192,18 +172,10 @@ export function GameWorkspace({
             };
           });
           break;
-        case 'public_check_resolved':
-          if (!event.result.success) {
-            setLastFailedCheckResult(event.result);
-          } else {
-            setLastFailedCheckResult(null);
-          }
-          break;
         case 'state_synced':
           setStreamingText(null);
           setOptimisticPlayerMsg(null);
           setKpStatusHint(null);
-          setSuggestedActions(event.suggestedActions ?? []);
           onSessionUpdate(event.state);
           break;
         case 'error':
@@ -231,7 +203,6 @@ export function GameWorkspace({
       onTokenStats: (stats: TokenStats) => void;
     }) => Promise<{
       state: PublicSessionState | null;
-      suggestedActions: string[];
       tokenStats: TokenStats | null;
     }>,
     initialStatusHint = '守秘人正在审视你的行动...'
@@ -268,7 +239,6 @@ export function GameWorkspace({
   const handleRerollTurn = async () => {
     if (busy || rerolling) return;
     setRerolling(true);
-    setLastFailedCheckResult(null);
     try {
       await runTurnCall(
         (callbacks) => api.rerollTurn(session.sessionId, {}, callbacks),
@@ -288,6 +258,8 @@ export function GameWorkspace({
       onSessionUpdate(res.session);
       if (res.diagnosticsEntry.status !== 'ok') {
         setDiagnosticIssueAlert(true);
+        setSyncToast({ tone: 'error', text: res.syncSummary });
+        return;
       }
       const detail =
         res.appliedChanges.length > 0
@@ -308,10 +280,10 @@ export function GameWorkspace({
     }
   };
 
-  const handleSendAction = async (rawText?: string) => {
-    const text = (rawText ?? inputText).trim();
+  const handleSendAction = async () => {
+    const text = inputText.trim();
     if (!text || busy) return;
-    if (!rawText) setInputText('');
+    setInputText('');
     setOptimisticPlayerMsg(text);
 
     await runTurnCall((callbacks) =>
@@ -327,7 +299,7 @@ export function GameWorkspace({
   };
 
   const handleResolveCheck = async (
-    action: 'roll' | 'spend_luck' | 'push',
+    action: 'roll' | 'spend_luck' | 'push' | 'confirm',
     extra?: { luckAmount?: number; pushJustification?: string }
   ) => {
     const check = session.pendingPublicCheck;
@@ -342,7 +314,8 @@ export function GameWorkspace({
           pushJustification: extra?.pushJustification,
         },
         callbacks
-      )
+      ),
+      action === 'confirm' ? '守秘人正在根据结果续写…' : '正在结算骰点…'
     );
   };
 
@@ -411,8 +384,6 @@ export function GameWorkspace({
       forkNewBranch,
       forkLabel,
     });
-    setLastFailedCheckResult(null);
-    setSuggestedActions([]);
     onSessionUpdate(updated);
   };
 
@@ -454,8 +425,6 @@ export function GameWorkspace({
   const sanDanger =
     inv.derived.san <= Math.max(15, Math.floor(inv.derived.sanMax * 0.35)) ||
     inv.condition.insanityState !== 'sane';
-
-  const quickChips = suggestedActions.length > 0 ? suggestedActions : GENERIC_QUICK_ACTIONS;
 
   return (
     <div className="archive-backdrop flex h-screen flex-col overflow-hidden text-[#e4dfd3]">
@@ -659,7 +628,7 @@ export function GameWorkspace({
               status={session.stateSyncStatus}
               configuredInterval={llmConfig?.stateSyncIntervalTurns}
               syncing={syncingState}
-              disabled={busy}
+              disabled={busy || Boolean(session.pendingPublicCheck)}
               onSync={() => void handleManualStateSync()}
             />
 
@@ -851,7 +820,7 @@ export function GameWorkspace({
             {leftTab === 'pager' && (
               <CompanionPagerPanel
                 companions={session.companions}
-                disabled={busy}
+                disabled={busy || Boolean(session.pendingPublicCheck)}
                 sendingCompanionId={sendingCompanionId}
                 onSendMessage={handleCompanionSend}
                 onMarkRead={(id) => void handleMarkCompanionRead(id)}
@@ -985,11 +954,13 @@ export function GameWorkspace({
 
           {/* Active Interactive Public Check Card */}
           {session.pendingPublicCheck && (
-            <div className="shrink-0 px-3 pb-2">
+            <div className="max-h-[53vh] shrink-0 overflow-y-auto px-3 pb-2">
               <ActivePublicCheckCard
                 check={session.pendingPublicCheck}
                 currentLuck={inv.derived.luck}
-                lastFailedResult={lastFailedCheckResult}
+                key={session.pendingPublicCheck.checkId}
+                roll={session.pendingRoll}
+                onConfirm={() => void handleResolveCheck('confirm')}
                 resolving={busy}
                 onRoll={() => void handleResolveCheck('roll')}
                 onSpendLuck={(amount) => void handleResolveCheck('spend_luck', { luckAmount: amount })}
@@ -1002,21 +973,6 @@ export function GameWorkspace({
 
           {/* Bottom Action Composer */}
           <div className="shrink-0 space-y-2 border-t border-[#202e38] bg-[#0a0f13]/95 p-3">
-            {/* Suggested Quick Action Chips */}
-            <div className="flex flex-wrap gap-1.5">
-              {quickChips.map((chip) => (
-                <button
-                  key={chip}
-                  type="button"
-                  disabled={busy || Boolean(session.pendingPublicCheck)}
-                  onClick={() => void handleSendAction(chip)}
-                  className="rounded-full border border-[#253642] bg-[#10181f] px-2.5 py-1 text-[11px] text-[#b4c4ce] transition hover:border-[#c9a66b]/65 hover:bg-[#172129] hover:text-[#f6e6c3] disabled:opacity-40"
-                >
-                  {chip}
-                </button>
-              ))}
-            </div>
-
             <div className="flex items-end gap-2">
               <textarea
                 rows={2}
@@ -1074,7 +1030,7 @@ export function GameWorkspace({
         {/* ================= RIGHT COLUMN: Interactive Map Atlas & Clue Board ================= */}
         <aside className="archive-panel flex min-h-0 flex-col overflow-hidden rounded-lg lg:col-span-4">
           {/* Right Tabs */}
-          <div className="grid shrink-0 grid-cols-2 border-b border-[#202e38] bg-[#0a0f13] text-xs">
+          <div className="grid shrink-0 grid-cols-3 border-b border-[#202e38] bg-[#0a0f13] text-xs">
             <button
               type="button"
               onClick={() => setRightTab('map')}
@@ -1099,10 +1055,17 @@ export function GameWorkspace({
               <BookMarked className="h-3.5 w-3.5" />
               线索板 ({session.clues.length})
             </button>
+            <button type="button" onClick={() => setRightTab('memo')}
+              aria-pressed={rightTab === 'memo'}
+              className={rightTab === 'memo' ? 'memo-tab active' : 'memo-tab'}>
+              <NotebookPen size={14} />备忘录
+            </button>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
-            {rightTab === 'map' ? (
+            {rightTab === 'memo' ? (
+              <MemoBoard key={session.sessionId} sessionId={session.sessionId} turn={session.turnIndex} />
+            ) : rightTab === 'map' ? (
               <div className="space-y-4">
                 <InteractiveMap
                   maps={session.maps}
@@ -1345,11 +1308,6 @@ function NarrativeBubble({
         )}
       </div>
 
-      <MarkdownText
-        content={message.content}
-        className="font-narrative text-[15px] leading-[1.85] text-[#e7e1d4]"
-      />
-
       {message.publicCheckResults.length > 0 && (
         <div className="space-y-1.5 pt-1">
           {message.publicCheckResults.map((res) => (
@@ -1357,6 +1315,11 @@ function NarrativeBubble({
           ))}
         </div>
       )}
+
+      <MarkdownText
+        content={message.content}
+        className="font-narrative text-[15px] leading-[1.85] text-[#e7e1d4]"
+      />
 
       {isFallback && message.fallbackReason && (
         <div className="rounded border border-[#c43b47]/40 bg-[#240e12]/85 px-3 py-1.5 font-mono-dossier text-[11px] leading-relaxed text-[#f7b7bd]">
@@ -1442,7 +1405,7 @@ function StateSyncMiniBar({
   return (
     <div
       title={tooltipLines.join('\n')}
-      className="flex items-center justify-between gap-2 rounded border border-[#1f2e38] bg-[#0a1014]/90 px-2.5 py-1.5 text-[11px]"
+      className="flex items-center justify-between gap-2 rounded border dossier-inset px-2.5 py-1.5 text-[11px]"
     >
       <div className="min-w-0">
         <div className="truncate text-[#9ab0bc]">
@@ -1467,7 +1430,7 @@ function StateSyncMiniBar({
         type="button"
         disabled={disabled || syncing}
         onClick={onSync}
-        className="inline-flex shrink-0 items-center gap-1 rounded border border-[#2b424f] bg-[#101c23] px-2 py-1 text-[10px] font-medium text-[#a9dce6] transition hover:border-[#55b2c2] hover:text-white disabled:opacity-45"
+        className="inline-flex shrink-0 items-center gap-1 rounded border dossier-action px-2 py-1 text-[10px] font-medium transition hover:border-[#55b2c2] disabled:opacity-45"
       >
         <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} />
         {syncing ? '同步中' : '立即同步'}

@@ -8,6 +8,7 @@ import type {
 } from '@coc-kp/shared';
 import { api, type TokenStats } from './api/client';
 import { ApiSettingsModal } from './components/ApiSettingsModal';
+import { memoKey } from './components/MemoBoard';
 import { GameWorkspace } from './components/GameWorkspace';
 import { InvestigatorCreator } from './components/InvestigatorCreator';
 import { ModuleSelector } from './components/ModuleSelector';
@@ -66,6 +67,7 @@ export default function App() {
 
   const handleDeleteSession = async (sessionId: string) => {
     await api.deleteSession(sessionId);
+    try { localStorage.removeItem(memoKey(sessionId)); } catch { /* Local storage unavailable. */ }
     setSessions((prev) => prev.filter((s) => s.sessionId !== sessionId));
   };
 

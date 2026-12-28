@@ -53,7 +53,10 @@ export interface TurnStreamCallbacks {
 
 function normalizeTokenStats(raw: unknown): TokenStats | null {
   if (!raw || typeof raw !== 'object') return null;
-  const o = raw as Record<string, unknown>;
+  const entry = raw as Record<string, unknown>;
+  const o = entry.total && typeof entry.total === 'object'
+    ? entry.total as Record<string, unknown>
+    : entry;
   const promptTokens = Number(o.promptTokens ?? o.totalPromptTokens ?? 0);
   const completionTokens = Number(o.completionTokens ?? o.totalCompletionTokens ?? 0);
   const totalTokens = Number(o.totalTokens ?? promptTokens + completionTokens);
@@ -115,7 +118,6 @@ async function postTurnEndpoint(
   callbacks: TurnStreamCallbacks
 ): Promise<{
   state: PublicSessionState | null;
-  suggestedActions: string[];
   tokenStats: TokenStats | null;
 }> {
   const res = await fetch(url, {
@@ -133,7 +135,6 @@ async function postTurnEndpoint(
 
   const contentType = res.headers.get('content-type') ?? '';
   let latestState: PublicSessionState | null = null;
-  let suggestedActions: string[] = [];
   let latestTokenStats: TokenStats | null = null;
 
   if (contentType.includes('text/event-stream') && res.body) {
@@ -164,7 +165,6 @@ async function postTurnEndpoint(
         }
         if (parsed.type === 'state_synced') {
           latestState = parsed.state;
-          suggestedActions = parsed.suggestedActions ?? [];
         }
         callbacks.onEvent(parsed);
       } catch {
@@ -186,7 +186,7 @@ async function postTurnEndpoint(
       processBlock(buffer);
     }
 
-    return { state: latestState, suggestedActions, tokenStats: latestTokenStats };
+    return { state: latestState, tokenStats: latestTokenStats };
   }
 
   // Fallback for direct JSON responses
@@ -206,23 +206,18 @@ async function postTurnEndpoint(
     });
   }
   const state = unwrapSession(json);
-  const actions = Array.isArray(json.suggestedActions)
-    ? (json.suggestedActions as string[])
-    : [];
   if (state && typeof state === 'object' && 'sessionId' in state) {
     latestState = state;
-    suggestedActions = actions;
     callbacks.onEvent({
       type: 'state_synced',
       state,
-      suggestedActions: actions,
     });
     callbacks.onEvent({
       type: 'turn_finished',
       turnIndex: state.turnIndex,
     });
   }
-  return { state: latestState, suggestedActions, tokenStats: latestTokenStats };
+  return { state: latestState, tokenStats: latestTokenStats };
 }
 
 export const api = {

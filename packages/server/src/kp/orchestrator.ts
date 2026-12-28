@@ -8,6 +8,7 @@ import type {
   GameState,
   HiddenKpLogEntry,
   LoadedModulePack,
+  KpStatePatch,
   LlmConfig,
   NarrativeMessage,
   PublicSessionState,
@@ -28,13 +29,14 @@ import type {
   TokenUsageRecord,
 } from '../db/store.js';
 import type { LlmClient } from '../llm/types.js';
-import { KP_NATIVE_TOOLS, parseKpOutput } from '../llm/parser.js';
+import { KP_NATIVE_TOOLS, mergePatches, parseKpOutput } from '../llm/parser.js';
 import {
   applyLuckToCheck,
   applyStateEffect,
   buildInvestigatorFromDraft,
   createInitialGameState,
   executeEngineCheck,
+  evaluateCheckModifiers,
   formatClockLabel,
   isLocationUnlocked,
   performPushRoll,
@@ -52,6 +54,7 @@ import {
 } from './prompt-builder.js';
 import {
   applyNormalizedPatchToState,
+  normalizePatchWithFuzzyMatch,
   runSilentStateSync,
 } from './state-sync.js';
 import {
@@ -69,7 +72,6 @@ export type SseEmitter = (event: SseTurnEvent) => void;
 
 export interface TurnExecutionResult {
   session: PublicSessionState;
-  suggestedActions: string[];
   tokenStats: SessionTokenStats;
 }
 
@@ -80,7 +82,23 @@ interface SessionSyncTracker {
   inFlight: boolean;
 }
 
+function narrativeReminder(
+  state: GameState,
+  pack: LoadedModulePack,
+  patch?: KpStatePatch,
+  check?: { skillName: string; reason: string }
+) {
+  const changes = patch ? normalizePatchWithFuzzyMatch(patch, state, pack).changeSummaryItems : [];
+  return [
+    '本回合正文尚未展示，以下为尚未入账的草稿。请在正文中自然描写本回合发生的可见变化，逐件交代物品的取得过程，不泄露内部字段或隐藏信息。',
+    changes.join('、'),
+    patch?.grantCustomItems?.map(item => item.name + '：' + item.description).join('、'),
+    check && '写到请求检定为止：' + check.skillName + '，' + check.reason,
+  ].filter(Boolean).join('\n');
+}
+
 export class GameOrchestrator {
+  private readonly resolvingChecks = new Set<string>();
   private readonly syncTrackers = new Map<string, SessionSyncTracker>();
   private readonly pendingBackgroundSyncs = new Map<string, Promise<void>>();
 
@@ -170,8 +188,8 @@ export class GameOrchestrator {
   private computeCanReroll(snapshot: StoredBranchSnapshot): boolean {
     if (snapshot.messages.length === 0) return false;
     const latest = snapshot.messages.at(-1);
-    if (latest?.isFallback) return true;
     if (snapshot.gameState.pendingPublicCheck) return false;
+    if (latest?.isFallback) return true;
     if (snapshot.turnTrigger) return true;
     if (!snapshot.node.parentNodeId) return snapshot.gameState.turnIndex === 0;
     const parent = this.db.getBranchSnapshot(snapshot.node.sessionId, snapshot.node.parentNodeId);
@@ -196,6 +214,7 @@ export class GameOrchestrator {
 
     const { snapshot, pack } = this.requireSession(sessionId);
     const llmConfig = this.requireLlmConfig();
+    if (snapshot.gameState.pendingPublicCheck) throw new HttpError(409, '请先完成明骰检定。');
     const tracker = this.syncTrackers.get(sessionId) ?? { lastSyncTurn: 0, inFlight: false };
     tracker.inFlight = true;
     this.syncTrackers.set(sessionId, tracker);
@@ -212,6 +231,9 @@ export class GameOrchestrator {
         sinceTurnIndex: Math.max(0, tracker.lastSyncTurn),
       });
 
+      if (this.db.getCurrentSnapshot(sessionId)?.node.id !== snapshot.node.id) {
+        throw new HttpError(409, '存档已切换，本次同步结果已丢弃。');
+      }
       const updatedNode: SaveBranchNode = {
         ...snapshot.node,
         clockLabel: formatClockLabel(result.nextState.clock),
@@ -449,7 +471,7 @@ export class GameOrchestrator {
       messages,
       branches: [rootNode],
       pack,
-      canReroll: true,
+      canReroll: !state.pendingPublicCheck,
       stateSyncStatus: this.getStateSyncStatus(sessionId, 0),
     });
   }
@@ -469,7 +491,6 @@ export class GameOrchestrator {
     fallbackReason?: string;
     hiddenLog?: HiddenKpLogEntry;
     tokenDelta?: TokenUsageRecord;
-    suggestedActions: string[];
   }> {
     const { sessionId, pack, openingReadAloud, llmCfg, note, diagKind } = params;
     let state = structuredClone(params.state);
@@ -498,19 +519,13 @@ export class GameOrchestrator {
         let envelope = parseKpOutput(llmRes.content, llmRes.toolCalls);
         const patchChanges: string[] = [];
 
-        if (envelope.statePatch) {
-          const applied = applyNormalizedPatchToState(state, envelope.statePatch, pack);
-          state = applied.nextState;
-          patchChanges.push(...applied.changeSummaryItems);
-        }
-
-        // Fix Bug 1 for opening as well: if model returned tool-call-only without narrative, run Pass 2
-        if (envelope.narrativeMissing && !envelope.requestPublicCheck) {
+        if (envelope.narrativeMissing) {
           const contMsgs = buildKpChatMessages({
             pack,
             state,
             messages: [],
-            userInput: `${userInput}\n\n【引擎提示】你刚才提交的状态补丁已生效（${patchChanges.join('、') || '无变更'}），现在请直接输出完整的 <narrative> 开场中文跑团叙事与 <suggested_actions>，不要再调用工具。`,
+            userInput: userInput + '\n' + narrativeReminder(state, pack, envelope.statePatch, envelope.requestPublicCheck),
+            narrativeOnly: true,
             useStructuredTagsInstruction: true,
           });
           const res2 = await this.llmClient.complete(llmCfg, {
@@ -524,13 +539,10 @@ export class GameOrchestrator {
             cachedTokens: totalUsage.cachedTokens + res2.usage.cachedTokens,
           };
           const env2 = parseKpOutput(res2.content, []);
-          if (env2.statePatch) {
-            const applied2 = applyNormalizedPatchToState(state, env2.statePatch, pack);
-            state = applied2.nextState;
-            patchChanges.push(...applied2.changeSummaryItems);
-          }
           envelope = {
             ...env2,
+            requestPublicCheck: envelope.requestPublicCheck ?? env2.requestPublicCheck,
+            statePatch: envelope.statePatch ?? env2.statePatch,
             kpThought: [envelope.kpThought, env2.kpThought].filter(Boolean).join('\n---\n'),
           };
         }
@@ -559,10 +571,21 @@ export class GameOrchestrator {
             isFallback: true,
             fallbackReason,
             tokenDelta: totalUsage,
-            suggestedActions: [],
           };
         }
 
+        if (envelope.statePatch) {
+          const applied = applyNormalizedPatchToState(state, envelope.statePatch, pack);
+          state = applied.nextState;
+          patchChanges.push(...applied.changeSummaryItems);
+        }
+        if (envelope.requestPublicCheck) {
+          state.pendingPublicCheck = {
+            ...envelope.requestPublicCheck,
+            checkId: 'pck_' + randomUUID().slice(0, 8),
+            visibility: 'public',
+          };
+        }
         const cleaned = sanitizePlayerNarrative(envelope.playerNarrative, state, pack);
         this.diagnostics.record(sessionId, {
           kind: diagKind,
@@ -592,7 +615,6 @@ export class GameOrchestrator {
             tokenUsage: totalUsage,
           },
           tokenDelta: totalUsage,
-          suggestedActions: envelope.suggestedActions ?? [],
         };
       } catch (err) {
         const classified = classifyLlmError(err);
@@ -615,7 +637,6 @@ export class GameOrchestrator {
           narrative: `${fallbackText}\n\n（提示：开场未能连通 LLM，请检查 API 设置后点击下方「重 roll」重新生成开场。原因：${classified.summary}）`,
           isFallback: true,
           fallbackReason: classified.summary,
-          suggestedActions: [],
         };
       }
     }
@@ -630,7 +651,6 @@ export class GameOrchestrator {
       narrative: fallbackText,
       isFallback: true,
       fallbackReason: '尚未配置 LLM API Key',
-      suggestedActions: [],
     };
   }
 
@@ -649,7 +669,6 @@ export class GameOrchestrator {
       });
       return {
         session: compRes.session,
-        suggestedActions: [],
         tokenStats: compRes.tokenStats,
       };
     }
@@ -837,14 +856,15 @@ export class GameOrchestrator {
     const { snapshot, pack } = this.requireSession(params.sessionId);
     const llmConfig = this.requireLlmConfig();
 
-    return await this.runResolveCheckFromSnapshot({
-      baseSnapshot: snapshot,
-      pack,
-      llmConfig,
-      req: params.req,
-      diagKind: 'kp_turn',
-      emit: params.emit,
-    });
+    if (this.resolvingChecks.has(params.sessionId)) throw new HttpError(409, '该检定正在结算中。');
+    this.resolvingChecks.add(params.sessionId);
+    try {
+      return await this.runResolveCheckFromSnapshot({
+        baseSnapshot: snapshot, pack, llmConfig, req: params.req, diagKind: 'kp_turn', emit: params.emit,
+      });
+    } finally {
+      this.resolvingChecks.delete(params.sessionId);
+    }
   }
 
   private async runResolveCheckFromSnapshot(params: {
@@ -859,86 +879,72 @@ export class GameOrchestrator {
   }): Promise<TurnExecutionResult> {
     const { baseSnapshot, pack, llmConfig, req, note, branchLabelPrefix, diagKind, emit } = params;
     const state = structuredClone(baseSnapshot.gameState);
-    const messages = structuredClone(baseSnapshot.messages);
-    const hiddenKpLogs = structuredClone(baseSnapshot.hiddenKpLogs);
-
     const pending = state.pendingPublicCheck;
     if (!pending || pending.checkId !== req.checkId) {
       throw new HttpError(404, '未找到对应的待结算公开检定。');
     }
 
-    let checkResult: CheckResult;
-    const extraDirectives: string[] = [];
-
-    if (req.action === 'roll') {
-      const exec = executeEngineCheck(pending, pack, state);
-      checkResult = exec.result;
-      extraDirectives.push(...exec.kpDirectives);
-    } else if (req.action === 'push') {
-      const syntheticPrior: CheckResult = {
-        checkId: pending.checkId,
-        request: pending,
-        rolledValue: Math.min(95, pending.targetValue + 10),
-        diceDetail: {},
-        effectiveThreshold: pending.targetValue,
-        success: false,
-        outcomeLevel: 'failure',
-        luckSpent: 0,
-        isPushed: pending.isPushed,
-        timestamp: new Date().toISOString(),
-      };
-      const pushed = performPushRoll(syntheticPrior, {
-        pushJustification: req.pushJustification,
-      });
-      if (!pushed.ok) {
-        throw new HttpError(400, pushed.error);
-      }
-      checkResult = pushed.result;
-    } else {
-      if (!pending.canSpendLuck || pending.kind === 'san' || pending.kind === 'luck') {
-        throw new HttpError(400, '该检定不可消费幸运值。');
-      }
-      const baseExec = executeEngineCheck(pending, pack, state);
-      extraDirectives.push(...baseExec.kpDirectives);
-      const explicitSpend = req.luckAmount;
-
-      if (explicitSpend !== undefined) {
-        if (explicitSpend <= 0 || explicitSpend > state.investigator.derived.luck) {
-          throw new HttpError(400, `幸运值不足（当前剩余 ${state.investigator.derived.luck}）。`);
-        }
-        const tried = applyLuckToCheck(
-          baseExec.result,
-          state.investigator.derived.luck,
-          explicitSpend
-        );
-        if (tried.ok) {
-          state.investigator.derived.luck = tried.remainingLuck;
-          checkResult = tried.result;
-        } else {
-          state.investigator.derived.luck -= explicitSpend;
-          const adjustedRoll = Math.max(
-            1,
-            Math.min(baseExec.result.effectiveThreshold, baseExec.result.rolledValue - explicitSpend)
-          );
-          checkResult = {
-            ...baseExec.result,
-            rolledValue: adjustedRoll,
-            success: true,
-            outcomeLevel: baseExec.result.success
-              ? baseExec.result.outcomeLevel
-              : 'regular_success',
-            luckSpent: explicitSpend,
-          };
+    const prior = state.pendingRoll;
+    const luck = state.investigator.derived.luck;
+    if (req.action !== 'confirm') {
+      if (req.action === 'roll') {
+        if (prior) throw new HttpError(409, '已投掷，请确认现有结果。');
+        const { result, kpDirectives } = executeEngineCheck(pending, pack, state);
+        state.pendingRoll = { result, directives: kpDirectives };
+        if (!result.success && result.request.canSpendLuck) {
+          // Opposed checks may need a higher success tier than the base threshold.
+          const minimum = Math.max(1, result.rolledValue - result.effectiveThreshold);
+          for (let cost = minimum; cost < result.rolledValue; cost++) {
+            const attempt = applyLuckToCheck(result, result.rolledValue, cost);
+            if (attempt.ok && attempt.result.success) {
+              state.pendingRoll.luckCost = cost;
+              break;
+            }
+          }
         }
       } else {
-        const luckApplied = applyLuckToCheck(baseExec.result, state.investigator.derived.luck);
-        if (!luckApplied.ok) {
-          throw new HttpError(400, luckApplied.error);
+        if (!prior || prior.result.success || prior.result.isPushed || prior.result.luckSpent) {
+          throw new HttpError(409, '只有初次投掷失败后可以选择燃运或孤注一掷。');
         }
-        state.investigator.derived.luck = luckApplied.remainingLuck;
-        checkResult = luckApplied.result;
+        const originalValue = prior.result.rolledValue;
+        if (req.action === 'push') {
+          const pushJustification = req.pushJustification?.trim();
+          const { extraBonusDice, extraPenaltyDice } = evaluateCheckModifiers(pack, state, pending);
+          const pushed = performPushRoll(prior.result, { pushJustification, extraBonusDice, extraPenaltyDice });
+          if (!pushed.ok) throw new HttpError(400, pushed.error);
+          state.pendingRoll = {
+            result: pushed.result, directives: prior.directives, originalValue, pushJustification,
+          };
+        } else {
+          if (!prior.luckCost || (req.luckAmount !== undefined && req.luckAmount !== prior.luckCost)) {
+            throw new HttpError(400, '无法按该点数燃运，请核对所需幸运值。');
+          }
+          const spent = applyLuckToCheck(prior.result, luck, prior.luckCost);
+          if (!spent.ok) throw new HttpError(400, spent.error);
+          state.pendingRoll = { result: spent.result, directives: prior.directives, originalValue };
+        }
       }
+
+      // Persist before acknowledging the roll. No KP call, turn or resource changes yet.
+      this.db.updateCurrentBranchInPlace({ ...baseSnapshot, gameState: state });
+      const view = this.getPublicSession(state.sessionId);
+      emit?.({ type: 'public_check_resolved', result: state.pendingRoll.result });
+      emit?.({ type: 'state_synced', state: view.session });
+      emit?.({ type: 'turn_finished', turnIndex: state.turnIndex });
+      return view;
     }
+
+    if (!prior) throw new HttpError(409, '请先投掷骰子。');
+    const messages = structuredClone(baseSnapshot.messages);
+    const hiddenKpLogs = structuredClone(baseSnapshot.hiddenKpLogs);
+    const checkResult = prior.result;
+    const extraDirectives = prior.directives;
+    if (checkResult.checkId !== pending.checkId || checkResult.request.visibility !== 'public') {
+      throw new HttpError(409, '检定与保存的骰点不匹配。');
+    }
+    if (checkResult.luckSpent > luck) throw new HttpError(409, '剩余幸运不足。');
+    state.investigator.derived.luck -= checkResult.luckSpent;
+    delete state.pendingRoll;
 
     if (checkResult.sanLost !== undefined && checkResult.sanLost > 0) {
       state.investigator.derived.san = Math.max(
@@ -963,10 +969,11 @@ export class GameOrchestrator {
 
     state.pendingPublicCheck = null;
     emit?.({ type: 'turn_started', turnIndex: state.turnIndex });
-    emit?.({ type: 'public_check_resolved', result: checkResult });
     emit?.({ type: 'kp_status', message: '守秘人正在根据检定结果演绎后续...' });
 
-    const pushNote = req.pushJustification ? `（孤注一掷方式：${req.pushJustification}）` : '';
+    const pushNote = checkResult.isPushed
+      ? '本次为孤注一掷，失败须承担额外后果。方式：' + (prior.pushJustification || checkResult.request.reason)
+      : '';
     const noteSuffix = note?.trim() ? `（重 roll 补充要求：${note.trim()}）` : '';
 
     return await this.executeKpPipeline({
@@ -1028,6 +1035,7 @@ export class GameOrchestrator {
   }> {
     const { baseSnapshot, pack, llmConfig, companionId, message, hookId, branchLabelPrefix, emit } =
       params;
+    if (baseSnapshot.gameState.pendingPublicCheck) throw new HttpError(409, '请先完成明骰检定。');
     const companion = pack.companions.find((c) => c.id === companionId);
     if (!companion) {
       throw new HttpError(404, `未找到队友档案: ${companionId}`);
@@ -1197,7 +1205,7 @@ export class GameOrchestrator {
       messages,
       branches,
       pack,
-      canReroll: true,
+      canReroll: !state.pendingPublicCheck,
       stateSyncStatus: this.getStateSyncStatus(state.sessionId, state.turnIndex),
     });
     const tokenStats = this.db.getTokenStats(state.sessionId);
@@ -1208,7 +1216,7 @@ export class GameOrchestrator {
       speakerRole: 'companion',
       delta: replyText,
     });
-    emit?.({ type: 'state_synced', state: publicSession, suggestedActions: [] });
+    emit?.({ type: 'state_synced', state: publicSession });
     emit?.({ type: 'turn_finished', turnIndex: nextTurn });
 
     return { reply: replyText, session: publicSession, tokenStats };
@@ -1226,6 +1234,7 @@ export class GameOrchestrator {
     const { snapshot, pack } = this.requireSession(params.sessionId);
     const llmConfig = this.requireLlmConfig();
 
+    if (snapshot.gameState.pendingPublicCheck) throw new HttpError(409, '请先完成明骰检定。');
     const parentSnap = snapshot.node.parentNodeId
       ? this.db.getBranchSnapshot(params.sessionId, snapshot.node.parentNodeId)
       : null;
@@ -1312,7 +1321,7 @@ export class GameOrchestrator {
         messages,
         branches,
         pack,
-        canReroll: true,
+        canReroll: !nextState.pendingPublicCheck,
         stateSyncStatus: this.getStateSyncStatus(params.sessionId, 0),
       });
       const tokenStats = this.db.getTokenStats(params.sessionId);
@@ -1326,13 +1335,11 @@ export class GameOrchestrator {
       params.emit?.({
         type: 'state_synced',
         state: publicSession,
-        suggestedActions: openingResult.suggestedActions,
       });
       params.emit?.({ type: 'turn_finished', turnIndex: 0 });
 
       return {
         session: publicSession,
-        suggestedActions: openingResult.suggestedActions,
         tokenStats,
       };
     }
@@ -1364,17 +1371,26 @@ export class GameOrchestrator {
           diagKind: 'reroll',
           emit: params.emit,
         });
-      case 'check_resolve':
+      case 'check_resolve': {
+        // Legacy saves stored only the final roll on the KP message.
+        if (!parentSnap.gameState.pendingRoll) {
+          const result = snapshot.messages.at(-1)?.publicCheckResults.find(
+            (r) => r.checkId === trigger.req.checkId && r.request.visibility === 'public'
+          );
+          if (!result) throw new HttpError(409, '存档缺少原始骰点，无法重写本次回复。');
+          parentSnap.gameState.pendingRoll = { result, directives: [], pushJustification: trigger.req.pushJustification };
+        }
         return await this.runResolveCheckFromSnapshot({
           baseSnapshot: parentSnap,
           pack,
           llmConfig,
-          req: trigger.req,
+          req: { checkId: trigger.req.checkId, action: 'confirm' },
           note: params.req.note,
           branchLabelPrefix: '[重roll] ',
           diagKind: 'reroll',
           emit: params.emit,
         });
+      }
       case 'companion_chat': {
         const res = await this.runCompanionChatFromSnapshot({
           baseSnapshot: parentSnap,
@@ -1388,7 +1404,6 @@ export class GameOrchestrator {
         });
         return {
           session: res.session,
-          suggestedActions: [],
           tokenStats: res.tokenStats,
         };
       }
@@ -1487,6 +1502,7 @@ export class GameOrchestrator {
   }
 
   rewindBranch(sessionId: string, req: RewindBranchRequest): PublicSessionState {
+    if (this.resolvingChecks.has(sessionId)) throw new HttpError(409, '请等待检定结算完成。');
     const target = this.db.getBranchSnapshot(sessionId, req.targetBranchNodeId);
     if (!target) {
       throw new HttpError(404, `未找到目标时间线节点: ${req.targetBranchNodeId}`);
@@ -1608,10 +1624,11 @@ export class GameOrchestrator {
     let fallbackReason: string | undefined;
     let narrativeOutput = '';
     let combinedThought = '';
-    let combinedPatch: Record<string, unknown> | undefined;
+    // A check resolution adds no player message. Retain its preceding KP setup.
+    const history = turnTrigger.kind === 'check_resolve' ? messages : messages.slice(0, -1);
+    let combinedPatch: KpStatePatch | undefined;
     let secretCheckResults: CheckResult[] = [];
     let firewallAlerts: string[] = [];
-    let suggestedActions: string[] = [];
     let lastModelUsed = llmConfig.kpModel;
     let lastToolModeUsed: 'native_tools' | 'structured_tags' | 'none' = useTags
       ? 'structured_tags'
@@ -1623,7 +1640,7 @@ export class GameOrchestrator {
       const pass1Messages = buildKpChatMessages({
         pack,
         state,
-        messages: messages.slice(0, -1),
+        messages: history,
         userInput: userPrompt,
         recentCheckResults: initialPublicCheckResults,
         extraDirectives,
@@ -1642,23 +1659,7 @@ export class GameOrchestrator {
 
       let envelope = parseKpOutput(res1.content, res1.toolCalls);
       combinedThought = envelope.kpThought;
-      combinedPatch = envelope.statePatch as Record<string, unknown> | undefined;
-
-      if (envelope.statePatch) {
-        const applied = applyNormalizedPatchToState(state, envelope.statePatch, pack);
-        state = applied.nextState;
-        patchChangeItems.push(...applied.changeSummaryItems);
-        extraDirectives.push(...applied.kpDirectives);
-        for (const m of applied.newlyDeliveredCompanionMessages) {
-          const comp = pack.companions.find((c) => c.id === m.companionId);
-          deliveredCompanionNotices.push({
-            companionId: m.companionId,
-            companionName: comp?.name ?? m.companionId,
-            channel: m.channel,
-            content: m.content,
-          });
-        }
-      }
+      combinedPatch = envelope.statePatch;
 
       // Pass 2A: Secret checks requested -> resolve server-side & continue
       if (envelope.requestSecretChecks && envelope.requestSecretChecks.length > 0) {
@@ -1677,10 +1678,10 @@ export class GameOrchestrator {
         const pass2Messages = buildKpChatMessages({
           pack,
           state,
-          messages: messages.slice(0, -1),
+          messages: history,
           userInput: userPrompt,
           recentCheckResults: [...initialPublicCheckResults, ...secretCheckResults],
-          extraDirectives,
+          extraDirectives: combinedPatch ? [...extraDirectives, narrativeReminder(state, pack, combinedPatch)] : extraDirectives,
           useStructuredTagsInstruction: true,
         });
         lastMessageCount = pass2Messages.length;
@@ -1695,42 +1696,20 @@ export class GameOrchestrator {
 
         const env2 = parseKpOutput(res2.content, res2.toolCalls);
         combinedThought = [combinedThought, env2.kpThought].filter(Boolean).join('\n---\n');
-        if (env2.statePatch) {
-          const applied2 = applyNormalizedPatchToState(state, env2.statePatch, pack);
-          state = applied2.nextState;
-          patchChangeItems.push(...applied2.changeSummaryItems);
-          combinedPatch = { ...(combinedPatch ?? {}), ...env2.statePatch };
-          for (const m of applied2.newlyDeliveredCompanionMessages) {
-            const comp = pack.companions.find((c) => c.id === m.companionId);
-            deliveredCompanionNotices.push({
-              companionId: m.companionId,
-              companionName: comp?.name ?? m.companionId,
-              channel: m.channel,
-              content: m.content,
-            });
-          }
-        }
-        envelope = env2;
+        if (env2.statePatch) combinedPatch = mergePatches(combinedPatch, env2.statePatch);
+        envelope = { ...env2, requestPublicCheck: env2.requestPublicCheck ?? envelope.requestPublicCheck };
       }
 
-      // Pass 2B (ROOT-CAUSE FIX for Bug 1):
-      // When model returned a tool-call-only response (e.g. apply_state_patch with empty content)
-      // or omitted <narrative> completely without requesting a public check, issue a clean
-      // narrative-continuation pass with tools disabled so the model writes real story text!
-      if (envelope.narrativeMissing && !envelope.requestPublicCheck) {
-        emit?.({ type: 'kp_status', message: '状态已更新，守秘人正在组织叙事回复...' });
-        const continuationPrompt = [
-          userPrompt,
-          '',
-          `【引擎状态确认】你刚刚提交的工具/状态补丁已成功执行（${patchChangeItems.join('、') || '已完成记录'}）。`,
-          '现在请直接为调查员写出本回合完整、沉浸的 <narrative> 中文跑团叙事和 <suggested_actions>，不要再输出空内容或再次调用工具。',
-        ].join('\n');
-
+      // Generate missing prose against the original inventory, without committing drafts.
+      if (envelope.narrativeMissing && (!envelope.requestPublicCheck || combinedPatch)) {
+        emit?.({ type: 'kp_status', message: '守秘人正在组织叙事回复...' });
+        const continuationPrompt = userPrompt + '\n' + narrativeReminder(state, pack, combinedPatch, envelope.requestPublicCheck);
         const contMessages = buildKpChatMessages({
           pack,
           state,
-          messages: messages.slice(0, -1),
+          messages: history,
           userInput: continuationPrompt,
+          narrativeOnly: true,
           recentCheckResults: [...initialPublicCheckResults, ...secretCheckResults],
           extraDirectives,
           useStructuredTagsInstruction: true,
@@ -1747,17 +1726,13 @@ export class GameOrchestrator {
 
         const envCont = parseKpOutput(resCont.content, []);
         combinedThought = [combinedThought, envCont.kpThought].filter(Boolean).join('\n---\n');
-        if (envCont.statePatch) {
-          const appliedCont = applyNormalizedPatchToState(state, envCont.statePatch, pack);
-          state = appliedCont.nextState;
-          patchChangeItems.push(...appliedCont.changeSummaryItems);
-          combinedPatch = { ...(combinedPatch ?? {}), ...envCont.statePatch };
-        }
-        envelope = envCont;
+        combinedPatch ??= envCont.statePatch;
+        envelope = { ...envCont, requestPublicCheck: envelope.requestPublicCheck ?? envCont.requestPublicCheck };
       }
 
       // If still empty after continuation, mark explicitly as fallback with clear diagnostic reason
-      if (envelope.narrativeMissing && !envelope.requestPublicCheck) {
+      if (envelope.narrativeMissing && (!envelope.requestPublicCheck || combinedPatch)) {
+        combinedPatch = undefined;
         state = preLlmState;
         isFallback = true;
         fallbackReason = 'parse_empty: 模型未返回有效叙事正文（空响应或仅返回控制标签）';
@@ -1778,6 +1753,16 @@ export class GameOrchestrator {
           statePatchSummary: patchChangeItems.join('、') || undefined,
         });
       } else {
+        if (combinedPatch) {
+          const applied = applyNormalizedPatchToState(state, combinedPatch, pack);
+          state = applied.nextState;
+          patchChangeItems.push(...applied.changeSummaryItems);
+          for (const m of applied.newlyDeliveredCompanionMessages) {
+            const comp = pack.companions.find((c) => c.id === m.companionId);
+            deliveredCompanionNotices.push({ ...m, companionName: comp?.name ?? m.companionId });
+          }
+        }
+
         // Mark newly triggered scene events & apply their deterministic effects
         const triggeredEvents = resolveActiveEvents(pack, state);
         for (const ev of triggeredEvents) {
@@ -1818,7 +1803,6 @@ export class GameOrchestrator {
         const sanitized = sanitizePlayerNarrative(envelope.playerNarrative, state, pack);
         narrativeOutput = sanitized.sanitizedNarrative;
         firewallAlerts = sanitized.alerts;
-        suggestedActions = envelope.suggestedActions ?? [];
 
         this.diagnostics.record(state.sessionId, {
           kind: diagKind,
@@ -1942,7 +1926,7 @@ export class GameOrchestrator {
     this.db.appendBranchNode(nextSnap, totalUsage);
 
     // Schedule silent background State-Sync Housekeeper if interval reached
-    if (!isFallback && diagKind === 'kp_turn') {
+    if (!isFallback && !state.pendingPublicCheck && diagKind === 'kp_turn') {
       this.maybeScheduleBackgroundStateSync(state.sessionId, state.turnIndex);
     }
 
@@ -1966,13 +1950,11 @@ export class GameOrchestrator {
     emit?.({
       type: 'state_synced',
       state: publicSession,
-      suggestedActions,
     });
     emit?.({ type: 'turn_finished', turnIndex: state.turnIndex });
 
     return {
       session: publicSession,
-      suggestedActions,
       tokenStats,
     };
   }

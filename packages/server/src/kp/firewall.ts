@@ -39,9 +39,8 @@ export function sanitizePlayerNarrative(
   const alerts: string[] = [];
   let text = rawNarrative
     .replace(/<kp_thought>[\s\S]*?<\/kp_thought>/gi, '')
-    .replace(/<kp_actions>[\s\S]*?<\/kp_actions>/gi, '')
+    .replace(/<(\w+_actions)>[\s\S]*?<\/\1>/gi, '')
     .replace(/<state_patch>[\s\S]*?<\/state_patch>/gi, '')
-    .replace(/<suggested_actions>[\s\S]*?<\/suggested_actions>/gi, '')
     .replace(/<\/?narrative>/gi, '')
     .replace(/<\/?pl1_narrative>/gi, '')
     .trim();
@@ -169,6 +168,14 @@ export function projectPublicSessionState(params: {
     maps,
     companions,
     visibleTrackers,
+    pendingRoll: state.pendingRoll?.result.request.visibility === 'public' &&
+      state.pendingRoll.result.checkId === state.pendingPublicCheck?.checkId
+      ? {
+          result: state.pendingRoll.result,
+          originalValue: state.pendingRoll.originalValue,
+          luckCost: state.pendingRoll.luckCost,
+        }
+      : undefined,
     pendingPublicCheck:
       state.pendingPublicCheck?.visibility === 'public' ? state.pendingPublicCheck : null,
     canReroll:

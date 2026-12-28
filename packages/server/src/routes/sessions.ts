@@ -18,13 +18,16 @@ function wantsSse(req: Request): boolean {
   return accept.includes('text/event-stream') || req.query.stream === '1' || req.query.stream === 'true';
 }
 
-function initSse(res: Response): (event: SseTurnEvent) => void {
+function initSse(res: Response, db: EngineDatabase): (event: SseTurnEvent) => void {
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
   return (event: SseTurnEvent) => {
-    res.write(`data: ${JSON.stringify(event)}\n\n`);
+    const payload = event.type === 'state_synced'
+      ? { ...event, tokenStats: db.getTokenStats(event.state.sessionId) }
+      : event;
+    res.write('data: ' + JSON.stringify(payload) + '\n\n');
   };
 }
 
@@ -79,7 +82,7 @@ export function createSessionsRouter(
     try {
       const body = SendPlayerActionRequestSchema.parse(req.body);
       if (wantsSse(req)) {
-        const emit = initSse(res);
+        const emit = initSse(res, db);
         try {
           await orchestrator.handlePlayerAction({
             sessionId: req.params.sessionId,
@@ -114,7 +117,7 @@ export function createSessionsRouter(
     try {
       const body = RerollTurnRequestSchema.parse(req.body ?? {});
       if (wantsSse(req)) {
-        const emit = initSse(res);
+        const emit = initSse(res, db);
         try {
           await orchestrator.rerollLastTurn({
             sessionId: req.params.sessionId,
@@ -147,7 +150,7 @@ export function createSessionsRouter(
     try {
       const body = TravelActionRequestSchema.parse(req.body);
       if (wantsSse(req)) {
-        const emit = initSse(res);
+        const emit = initSse(res, db);
         try {
           await orchestrator.handleTravel({
             sessionId: req.params.sessionId,
@@ -180,7 +183,7 @@ export function createSessionsRouter(
     try {
       const body = ResolvePublicCheckRequestSchema.parse(req.body);
       if (wantsSse(req)) {
-        const emit = initSse(res);
+        const emit = initSse(res, db);
         try {
           await orchestrator.resolvePublicCheck({
             sessionId: req.params.sessionId,
@@ -215,7 +218,7 @@ export function createSessionsRouter(
       const sessionId = String(req.params.sessionId);
       const companionId = String(req.params.companionId);
       if (wantsSse(req)) {
-        const emit = initSse(res);
+        const emit = initSse(res, db);
         try {
           await orchestrator.handleCompanionChat({
             sessionId,

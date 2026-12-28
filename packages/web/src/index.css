@@ -289,3 +289,79 @@
     transparent 100%
   );
 }
+
+/* Theme-aware archive surfaces shared by the desk, drawers and notes. */
+.dossier-inset {
+  background: var(--bg-elevated);
+  border-color: var(--border-dossier);
+  color: var(--ink-primary);
+}
+.dossier-action {
+  background: color-mix(in srgb, var(--blueprint) 10%, var(--bg-elevated));
+  border-color: color-mix(in srgb, var(--blueprint) 45%, var(--border-dossier));
+  color: var(--blueprint);
+}
+.roll-panel {
+  background: linear-gradient(125deg, color-mix(in srgb, var(--brass) 9%, var(--bg-panel)), var(--bg-panel));
+  color: var(--ink-primary);
+  border-color: var(--border-accent);
+}
+.roll-panel button, .memo button {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .4rem .65rem;
+  border: 1px solid var(--border-accent);
+  border-radius: .3rem;
+  color: var(--brass);
+  background: color-mix(in srgb, currentColor 8%, var(--bg-elevated));
+  font-weight: 600;
+  cursor: pointer;
+}
+.roll-panel button:hover, .memo button:hover { border-color: currentColor; }
+.roll-panel button:disabled, .memo button:disabled { opacity: .55; cursor: default; }
+.roll-pass { color: var(--pager); }
+.roll-panel .risk, .roll-fail, .memo .risk { color: var(--danger-ink); }
+:root { --danger-ink: #ff96a0; }
+html[data-theme="light"] { --danger-ink: var(--crimson); }
+.roll-pair { display: flex; perspective: 360px; }
+.roll-die { width: 3.2rem; color: var(--brass); }
+.roll-die + .roll-die { color: var(--blueprint); }
+.tossing .roll-die { animation: dice-toss .65s cubic-bezier(.22,.55,.26,1) both; }
+.tossing .roll-die + .roll-die { animation-delay: .07s; }
+@keyframes dice-toss {
+  0% { transform: translate(36px,-14px) rotateX(-310deg) rotateZ(-235deg) scale(.64); }
+  48% { transform: translate(6px,5px) rotateX(-115deg) rotateZ(-82deg); }
+  72% { transform: translate(-2px,-6px) rotateX(32deg) rotateZ(17deg); }
+  88% { transform: translateY(2px) rotateZ(-5deg); }
+  100% { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tossing .roll-die { animation: none; }
+}
+
+.memo-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .375rem;
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+.memo-tab:hover { color: var(--ink-primary); }
+.memo-tab.active {
+  border-bottom: 2px solid var(--brass);
+  background: var(--bg-elevated);
+  color: var(--brass);
+}
+.memo-paper {
+  color: var(--ink-primary);
+  border-color: var(--border-accent);
+  border-top: 3px solid var(--brass);
+  background: color-mix(in srgb, var(--brass) 6%, var(--bg-elevated));
+}
+.memo-lines {
+  line-height: 1.65rem;
+  background: repeating-linear-gradient(transparent 0 calc(1.65rem - 1px), var(--border-dossier) calc(1.65rem - 1px) 1.65rem);
+}
+.memo button[aria-pressed="true"] { color: var(--blueprint); border-color: currentColor; }

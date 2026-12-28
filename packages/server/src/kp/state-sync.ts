@@ -344,6 +344,7 @@ export interface SilentStateSyncResult {
 function extractJsonObject(text: string): unknown | null {
   const cleaned = text
     .trim()
+    .replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
@@ -492,17 +493,32 @@ ${transcript}
 请输出严格的增量状态 JSON：`;
 
   try {
-    const res = await llmClient.complete(llmConfig, {
+    const requestSync = (maxTokens: number) => llmClient.complete(llmConfig, {
       purpose: 'summarizer',
       temperature: 0.15,
-      maxTokens: 900,
+      maxTokens,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
     });
 
-    const parsedRaw = extractJsonObject(res.content);
+    // Reasoning tokens may exhaust the completion budget before any JSON is emitted.
+    const budget = Math.max(2048, Math.min(llmConfig.maxTokens, 4096));
+    let res = await requestSync(budget);
+    let parsedRaw = extractJsonObject(res.content);
+    if (res.truncated || (!parsedRaw && res.usage.completionTokens >= budget)) {
+      const retry = await requestSync(budget * 2);
+      res = {
+        ...retry,
+        usage: {
+          promptTokens: res.usage.promptTokens + retry.usage.promptTokens,
+          completionTokens: res.usage.completionTokens + retry.usage.completionTokens,
+          cachedTokens: res.usage.cachedTokens + retry.usage.cachedTokens,
+        },
+      };
+      parsedRaw = retry.truncated ? null : extractJsonObject(retry.content);
+    }
     if (!parsedRaw || typeof parsedRaw !== 'object' || Array.isArray(parsedRaw)) {
       const entry = diagnostics.record(sessionId, {
         kind: 'state_sync',
@@ -515,7 +531,7 @@ ${transcript}
         completionTokens: res.usage.completionTokens,
         messageCount: recentPublicMessages.length,
         errorCategory: 'schema_validation',
-        errorSummary: '状态同步返回内容不是有效 JSON 对象',
+        errorSummary: res.truncated ? '状态同步在重试后仍被截断' : '状态同步返回内容不是有效 JSON 对象',
         rawPreviewRedacted: redactPreviewForDiagnostics(res.content, state, pack),
       });
       return {

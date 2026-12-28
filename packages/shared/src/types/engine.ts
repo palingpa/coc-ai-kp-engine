@@ -144,6 +144,13 @@ export const GameStateSchema = z.object({
     .default({}),
   companions: z.record(z.string(), CompanionRuntimeStateSchema).default({}),
   /** Pending public check awaiting player roll / luck / push confirmation. */
+  pendingRoll: z.object({
+    result: CheckResultSchema,
+    directives: z.array(z.string()),
+    pushJustification: z.string().optional(),
+    originalValue: z.number().optional(),
+    luckCost: z.number().optional(),
+  }).optional(),
   pendingPublicCheck: CheckRequestSchema.nullable().default(null),
   /** If cinema combat is toggled on, minor mobs resolve narratively. */
   cinemaCombatEnabled: z.boolean().default(true),
@@ -245,7 +252,5 @@ export const KpTurnEnvelopeSchema = z.object({
   requestSecretChecks: z.array(CheckRequestSchema.omit({ checkId: true })).optional(),
   /** Player-visible narrative strictly scoped to investigator POV. */
   playerNarrative: z.string().min(1),
-  /** Optional suggested next actions shown as quick-reply chips in the UI. */
-  suggestedActions: z.array(z.string()).max(5).optional(),
 });
 export type KpTurnEnvelope = z.infer<typeof KpTurnEnvelopeSchema>;

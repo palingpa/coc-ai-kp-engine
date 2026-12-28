@@ -1,213 +1,134 @@
-import { useState } from 'react';
-import { AlertTriangle, Coins, Dices, Flame, Loader2, ShieldAlert, Sparkles } from 'lucide-react';
-import type { CheckRequest, CheckResult } from '@coc-kp/shared';
-import {
-  getDifficultyLabel,
-  getEffectiveThreshold,
-  getOutcomeDisplay,
-} from '../utils/coc7';
+import { useEffect, useState } from 'react';
+import { Check, Coins, Dices, Flame, Sparkles } from 'lucide-react';
+import type { CheckRequest, CheckResult, PublicSessionState } from '@coc-kp/shared';
+import { getDifficultyLabel, getEffectiveThreshold, getOutcomeDisplay } from '../utils/coc7';
 
 interface ActivePublicCheckCardProps {
   check: CheckRequest;
   currentLuck: number;
-  lastFailedResult: CheckResult | null;
+  roll: PublicSessionState['pendingRoll'];
   resolving: boolean;
   onRoll: () => void;
+  onConfirm: () => void;
   onSpendLuck: (amount: number) => void;
   onPush: (justification: string) => void;
 }
 
+function Die({ face }: { face: string }) {
+  return (
+    <svg className="roll-die" viewBox="0 0 64 64" aria-hidden="true">
+      <path d="M32 2 61 23 54 49 32 62 10 49 3 23Z" fill="var(--bg-elevated)" />
+      <path d="M32 2 54 49 3 23 32 62 61 23 10 49Z" fill="currentColor" opacity=".16" />
+      <path d="M32 2 61 23 54 49 32 62 10 49 3 23Z M3 23 15 22 32 2 49 22 61 23 M15 22 10 49 32 44 54 49 49 22 M32 44V62"
+        fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <text x="32" y="37" fill="var(--ink-primary)" textAnchor="middle" fontSize="19" fontWeight="bold">{face}</text>
+    </svg>
+  );
+}
+
+function outcomeFor(result: CheckResult) {
+  if (!result.success && result.outcomeLevel !== 'fumble') return getOutcomeDisplay('failure');
+  return getOutcomeDisplay(result.outcomeLevel);
+}
+
 export function ActivePublicCheckCard({
-  check,
-  currentLuck,
-  lastFailedResult,
-  resolving,
-  onRoll,
-  onSpendLuck,
-  onPush,
+  check, currentLuck, roll, resolving, onRoll, onConfirm, onSpendLuck, onPush,
 }: ActivePublicCheckCardProps) {
-  const [showPushInput, setShowPushInput] = useState(false);
-  const [pushJustification, setPushJustification] = useState('');
+  const [showPush, setShowPush] = useState(false);
+  const [reason, setReason] = useState('');
+  const [animating, setAnimating] = useState(false);
+  const result = roll?.result;
+  const request = result?.request ?? check;
+  const formula = ['custom_dice', 'damage'].includes(request.kind) ? request.diceFormula ?? '1D6' : null;
+  const threshold = result?.effectiveThreshold ?? getEffectiveThreshold(request.targetValue, request.difficulty);
+  const canPush = result && !result.success && result.outcomeLevel !== 'fumble' &&
+    !result.isPushed && request.pushable && !['san', 'luck'].includes(request.kind);
+  const cost = roll?.luckCost;
 
-  const threshold = getEffectiveThreshold(check.targetValue, check.difficulty);
-  const matchedFailure =
-    lastFailedResult &&
-    lastFailedResult.checkId === check.checkId &&
-    !lastFailedResult.success
-      ? lastFailedResult
-      : null;
+  // Only animate a local throw. Restoring a saved roll reveals its value immediately.
+  useEffect(() => {
+    if (!animating || resolving) return;
+    const timer = window.setTimeout(() => setAnimating(false), 750);
+    return () => window.clearTimeout(timer);
+  }, [animating, resolving]);
 
-  const luckCostNeeded = matchedFailure
-    ? Math.max(1, matchedFailure.rolledValue - matchedFailure.effectiveThreshold)
-    : null;
-
-  const canUseLuck =
-    Boolean(matchedFailure) &&
-    check.canSpendLuck &&
-    check.kind !== 'san' &&
-    check.kind !== 'luck' &&
-    matchedFailure?.outcomeLevel !== 'fumble' &&
-    luckCostNeeded !== null &&
-    currentLuck >= luckCostNeeded;
-
-  const canPush =
-    Boolean(matchedFailure) &&
-    check.pushable &&
-    !check.isPushed &&
-    check.kind !== 'san' &&
-    check.kind !== 'luck' &&
-    matchedFailure?.outcomeLevel !== 'fumble';
+  const toss = (action: () => void) => {
+    setAnimating(!window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    action();
+  };
+  const disabled = resolving || animating;
+  const faces = result && !formula
+    ? [String(Math.floor(result.rolledValue % 100 / 10) * 10).padStart(2, '0'), String(result.rolledValue % 10)]
+    : [String(result?.rolledValue ?? '·')];
 
   return (
-    <div className="rounded-lg border border-[#c9a66b]/70 bg-gradient-to-b from-[#1a160f]/95 to-[#101418]/98 p-4 shadow-[0_0_28px_rgba(201,166,107,0.16)]">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1 rounded border border-[#c9a66b]/60 bg-[#c9a66b]/18 px-2 py-0.5 font-mono-dossier text-[10px] font-semibold uppercase tracking-wider text-[#f4dc9f]">
-              <Dices className="h-3 w-3" />
-              {check.kind === 'san'
-                ? '理智检定 SAN'
-                : check.kind === 'opposed'
-                  ? '对抗检定'
-                  : check.isPushed
-                    ? '孤注一掷检定'
-                    : '明骰检定'}
-            </span>
-            <span className="font-narrative text-base font-bold text-[#faf0d9]">
-              {check.skillName}
-            </span>
-            <span className="rounded border border-[#2c404d] bg-[#0b1318] px-2 py-0.5 font-mono-dossier text-xs text-[#9bd6e3]">
-              难度：{getDifficultyLabel(check.difficulty)} · 目标 ≤ {threshold}
-            </span>
-          </div>
-
-          <p className="text-xs leading-relaxed text-[#cfc8ba]">{check.reason}</p>
-
-          <div className="flex flex-wrap items-center gap-2 pt-0.5 font-mono-dossier text-[11px] text-[#8ea0ab]">
-            <span>
-              基准值 {check.targetValue}（½:{Math.floor(check.targetValue / 2)} / ⅕:
-              {Math.floor(check.targetValue / 5)}）
-            </span>
-            {check.bonusDice > 0 && (
-              <span className="rounded bg-[#0f2b1f] px-1.5 py-0.5 text-[#5de6a1]">
-                +{check.bonusDice} 奖励骰
-              </span>
-            )}
-            {check.penaltyDice > 0 && (
-              <span className="rounded bg-[#2e1015] px-1.5 py-0.5 text-[#f48b95]">
-                +{check.penaltyDice} 惩罚骰
-              </span>
-            )}
-            {check.kind === 'san' && (check.sanLossOnSuccess || check.sanLossOnFailure) && (
-              <span className="rounded bg-[#2b0f14] px-1.5 py-0.5 text-[#f597a0]">
-                理智损失 {check.sanLossOnSuccess ?? '0'} / {check.sanLossOnFailure ?? '1D6'}
-              </span>
-            )}
-            {check.opposedBy && (
-              <span className="rounded bg-[#1a1829] px-1.5 py-0.5 text-[#c6bdf5]">
-                对抗对象：{check.opposedBy.actorName}（{check.opposedBy.skillName}{' '}
-                {check.opposedBy.targetValue}）
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2">
-          {!matchedFailure ? (
-            <button
-              type="button"
-              disabled={resolving}
-              onClick={onRoll}
-              className="inline-flex items-center gap-2 rounded border border-[#e0c080] bg-[#c9a66b]/28 px-4 py-2 text-xs font-bold text-[#fff3d6] shadow-[0_0_16px_rgba(201,166,107,0.28)] transition hover:bg-[#c9a66b]/40 disabled:opacity-50"
-            >
-              {resolving ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Dices className="h-4 w-4" />
-              )}
-              投掷 1D100
-            </button>
-          ) : (
-            <>
-              {canUseLuck && luckCostNeeded !== null && (
-                <button
-                  type="button"
-                  disabled={resolving}
-                  onClick={() => onSpendLuck(luckCostNeeded)}
-                  className="inline-flex items-center gap-1.5 rounded border border-[#c9a66b] bg-[#c9a66b]/22 px-3.5 py-2 text-xs font-semibold text-[#fae7be] transition hover:bg-[#c9a66b]/35 disabled:opacity-50"
-                >
-                  <Coins className="h-3.5 w-3.5" />
-                  消费 {luckCostNeeded} 点幸运买成功（当前幸运 {currentLuck}）
-                </button>
-              )}
-
-              {canPush && (
-                <button
-                  type="button"
-                  disabled={resolving}
-                  onClick={() => setShowPushInput((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded border border-[#c43b47]/80 bg-[#3a1218] px-3.5 py-2 text-xs font-semibold text-[#ffb3ba] transition hover:bg-[#4e1820] disabled:opacity-50"
-                >
-                  <Flame className="h-3.5 w-3.5" />
-                  孤注一掷 (Push)
-                </button>
-              )}
-
-              {!canUseLuck && !canPush && (
-                <button
-                  type="button"
-                  disabled={resolving}
-                  onClick={onRoll}
-                  className="inline-flex items-center gap-1.5 rounded border border-[#3a4f5e] bg-[#142028] px-3.5 py-2 text-xs text-[#c7d4dc] hover:bg-[#1b2b36]"
-                >
-                  <Dices className="h-3.5 w-3.5" />
-                  重新提交检定
-                </button>
-              )}
-            </>
-          )}
-        </div>
+    <div className="roll-panel space-y-2 rounded-lg border p-3 text-xs" aria-busy={disabled}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Dices size={16} color="var(--brass)" />
+        <strong className="font-narrative text-base">{request.skillName}</strong>
+        <span className="text-[var(--ink-secondary)]">
+          {formula ?? (getDifficultyLabel(request.difficulty) + ' · 目标 ≤ ' + threshold + ' / 基准 ' + request.targetValue)}
+          {request.bonusDice > 0 && ' · 奖励骰 +' + request.bonusDice}
+          {request.penaltyDice > 0 && ' · 惩罚骰 +' + request.penaltyDice}
+        </span>
       </div>
-
-      {/* Show immediate failed roll breakdown when awaiting luck/push */}
-      {matchedFailure && (
-        <div className="mt-3 rounded border border-[#c43b47]/45 bg-[#1b0d11]/90 px-3 py-2 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[#f7b1b8]">
-              <AlertTriangle className="h-3.5 w-3.5 text-[#c43b47]" />
-              初次投掷结果：<strong className="font-mono-dossier text-sm">{matchedFailure.rolledValue}</strong> / 目标 {matchedFailure.effectiveThreshold}（{getOutcomeDisplay(matchedFailure.outcomeLevel).label}）
-            </span>
-            {matchedFailure.outcomeLevel === 'fumble' && (
-              <span className="text-[11px] text-[#ff8e99]">大失败不可消费幸运或孤注一掷</span>
+      <p className="leading-relaxed">{request.reason}</p>
+      {request.kind === 'san' && <p>理智损失 {request.sanLossOnSuccess ?? '0'} / {request.sanLossOnFailure ?? '1D4'}</p>}
+      {request.opposedBy && <p>对抗 {request.opposedBy.actorName} · {request.opposedBy.skillName} {request.opposedBy.targetValue}</p>}
+      {result && (
+        <div key={result.timestamp} className="flex items-center gap-3">
+          {!result.luckSpent && (
+            <div className={animating ? 'roll-pair tossing' : 'roll-pair'}>
+              {faces.map((face, i) => <Die key={i} face={face} />)}
+            </div>
+          )}
+          <div aria-live="polite" className="min-w-0 flex-1">
+            {animating ? '骰子滚动中…' : (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  {roll.originalValue !== undefined && <span>首骰 {roll.originalValue} → {result.isPushed ? '孤注一掷' : '燃运'}</span>}
+                  <strong className="font-mono-dossier text-xl">{result.rolledValue}</strong>
+                  <strong className={result.success ? 'roll-pass' : 'roll-fail'}>
+                    {formula ? '合计' : outcomeFor(result).label}
+                  </strong>
+                </div>
+                {result.luckSpent > 0 && <p>确认后扣除 {result.luckSpent} 点幸运，剩余 {currentLuck - result.luckSpent}</p>}
+                {result.sanLost !== undefined && <p>理智损失 {result.sanLost}</p>}
+                {result.opposedResult && <p>对方投出 {result.opposedResult.opponentRoll}</p>}
+                {result.outcomeLevel === 'fumble' && <p>大失败不可燃运或孤注一掷</p>}
+                {result.isPushed && !result.success && <p>孤注一掷失败，将承担额外后果</p>}
+              </>
             )}
           </div>
         </div>
       )}
-
-      {/* Optional Push Roll Justification Input */}
-      {showPushInput && canPush && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#32291c] pt-3">
-          <input
-            type="text"
-            value={pushJustification}
-            onChange={(e) => setPushJustification(e.target.value)}
-            placeholder="说明你如何冒更大风险再次尝试（如：强行撬开、提高音量逼问...）"
-            className="min-w-[220px] flex-1 rounded border border-[#5a252d] bg-[#0b0f13] px-3 py-1.5 text-xs text-[#f2e8dc] placeholder-[#6f7e88] outline-none focus:border-[#c43b47]"
-          />
-          <button
-            type="button"
-            disabled={resolving}
-            onClick={() => {
-              onPush(pushJustification.trim() || '不顾风险强行再次尝试');
-              setShowPushInput(false);
-              setPushJustification('');
-            }}
-            className="inline-flex items-center gap-1.5 rounded border border-[#c43b47] bg-[#c43b47]/30 px-3.5 py-1.5 text-xs font-semibold text-[#ffd3d7] transition hover:bg-[#c43b47]/45"
-          >
-            <ShieldAlert className="h-3.5 w-3.5" />
-            确认孤注一掷
-          </button>
+      <div className="flex flex-wrap items-center gap-2">
+        {!result ? (
+          <button disabled={disabled} onClick={() => toss(onRoll)}><Dices size={15} />投掷 {formula ?? '1D100'}</button>
+        ) : (
+          <>
+            <button disabled={disabled} onClick={onConfirm}><Check size={15} />确认结果</button>
+            {!animating && cost !== undefined && (
+              <button disabled={disabled || currentLuck < cost} onClick={() => onSpendLuck(cost)}>
+                <Coins size={15} />燃运 −{cost}（{currentLuck < cost ? '不足，' : ''}当前 {currentLuck}）
+              </button>
+            )}
+            {!animating && canPush && (
+              <button className="risk" disabled={disabled} aria-expanded={showPush} onClick={() => setShowPush(!showPush)}>
+                <Flame size={15} />孤注一掷
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      {showPush && canPush && (
+        <div className="flex flex-wrap gap-2">
+          <input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="怎样冒险再试？失败将承担额外后果"
+            className="min-w-48 flex-1 rounded border border-[var(--border-accent)] bg-[var(--bg-panel)] px-2 py-1" />
+          <button className="risk" disabled={disabled} onClick={() => {
+            setShowPush(false);
+            toss(() => onPush(reason.trim() || '不顾风险强行再次尝试'));
+          }}>确认孤注一掷</button>
         </div>
       )}
     </div>
@@ -216,7 +137,7 @@ export function ActivePublicCheckCard({
 
 /** Compact historical public check card rendered inside a NarrativeMessage */
 export function CheckResultCard({ result }: { result: CheckResult }) {
-  const outcome = getOutcomeDisplay(result.outcomeLevel);
+  const outcome = outcomeFor(result);
   const tensInfo =
     result.diceDetail.tensDice && result.diceDetail.tensDice.length > 1
       ? `十位骰 [${result.diceDetail.tensDice.join(', ')}] → 取 ${result.diceDetail.chosenTens ?? ''}`

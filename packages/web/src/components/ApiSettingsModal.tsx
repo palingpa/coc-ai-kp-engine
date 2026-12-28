@@ -94,6 +94,7 @@ export function ApiSettingsModal({
   const [summarizerModel, setSummarizerModel] = useState('');
   const [toolMode, setToolMode] = useState<ToolMode>('auto');
   const [temperature, setTemperature] = useState(0.75);
+  const [timeoutMs, setTimeoutMs] = useState(90000);
   const [maxTokens, setMaxTokens] = useState(2400);
   const [stateSyncIntervalTurns, setStateSyncIntervalTurns] = useState(10);
 
@@ -117,6 +118,7 @@ export function ApiSettingsModal({
       setSummarizerModel(currentConfig.summarizerModel || '');
       setToolMode(currentConfig.toolMode || 'auto');
       setTemperature(currentConfig.temperature ?? 0.75);
+      setTimeoutMs(currentConfig.timeoutMs ?? 90000);
       setMaxTokens(currentConfig.maxTokens ?? 2400);
       setStateSyncIntervalTurns(currentConfig.stateSyncIntervalTurns ?? 10);
     }
@@ -132,6 +134,7 @@ export function ApiSettingsModal({
       summarizerModel: summarizerModel.trim() || undefined,
       toolMode,
       temperature,
+      timeoutMs,
       maxTokens,
       stateSyncIntervalTurns,
     };
@@ -416,6 +419,13 @@ export function ApiSettingsModal({
                 className="w-full rounded border border-[#283945] bg-[#090d10] px-3 py-1.5 font-mono-dossier text-sm text-[#e8e3d8] outline-none focus:border-[#c9a66b]"
               />
             </div>
+
+            <label className="text-xs sm:col-span-2">
+              单次请求超时 · {timeoutMs / 1000} 秒（推理较慢时可调高）
+              <input type="range" min={5000} max={300000} step={5000} value={timeoutMs}
+                onChange={(e) => setTimeoutMs(Number(e.target.value))}
+                className="mt-2 block w-full accent-[var(--brass)]" />
+            </label>
 
             <div className="border-t border-[#1c2831] pt-3.5 sm:col-span-2">
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">

@@ -19,6 +19,7 @@ function toPublicConfigView(cfg: LlmConfig | null): PublicLlmConfigView {
       toolMode: 'auto',
       temperature: 0.75,
       maxTokens: 2400,
+      timeoutMs: 90000,
       stateSyncIntervalTurns: 10,
     };
   }
@@ -32,6 +33,7 @@ function toPublicConfigView(cfg: LlmConfig | null): PublicLlmConfigView {
     toolMode: cfg.toolMode,
     temperature: cfg.temperature,
     maxTokens: cfg.maxTokens,
+    timeoutMs: cfg.timeoutMs ?? 90000,
     stateSyncIntervalTurns: cfg.stateSyncIntervalTurns ?? 10,
   };
 }

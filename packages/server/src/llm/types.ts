@@ -31,6 +31,7 @@ export interface LlmCompletionRequest {
 
 export interface LlmCompletionResponse {
   content: string;
+  truncated?: boolean;
   toolCalls: LlmToolCall[];
   usedMode: 'native_tools' | 'structured_tags';
   model: string;

@@ -30,9 +30,9 @@ class MockLlmClient implements LlmClient {
         custom?.content ??
         `<kp_thought>机密思考：真相绝不可说</kp_thought>
 <state_patch>{"advanceMinutes": 10}</state_patch>
-<narrative>夜雾漫过潮湿的街角，你听见远处传来低沉的汽笛声。</narrative>
-<suggested_actions>["四处张望", "检查随身物品"]</suggested_actions>`,
+<narrative>夜雾漫过潮湿的街角，你听见远处传来低沉的汽笛声。</narrative>`,
       toolCalls: custom?.toolCalls ?? [],
+      truncated: custom?.truncated,
       usedMode: custom?.usedMode ?? 'structured_tags',
       model: 'mock-kp-model',
       usage: custom?.usage ?? { promptTokens: 400, completionTokens: 120, cachedTokens: 100 },
@@ -495,12 +495,29 @@ describe('packages/server end-to-end integration (Mock LLM + node:sqlite)', () =
 <narrative>借着强光手电，你辨认出木箱边缘刻着一串模糊的数字。</narrative>`,
     });
 
+    const callCount = mockLlm.recordedCalls.length;
+    const checkId = actBody.session.pendingPublicCheck!.checkId;
+    const roll = await fetch(baseUrl + '/api/sessions/' + sessionId + '/checks/resolve?stream=1', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ checkId, action: 'roll' }),
+    });
+    const stream = await roll.text();
+    assert.match(stream, /public_check_resolved/);
+    assert.doesNotMatch(stream, /narrative_delta|directives|secretCheckResults/);
+    const paused = ctx.orchestrator.getPublicSession(sessionId).session;
+    assert.equal(paused.pendingRoll?.result.checkId, checkId);
+    assert.equal(paused.messages.length, actBody.session.messages.length);
+    assert.equal(paused.canReroll, false);
+    await assert.rejects(ctx.orchestrator.resolvePublicCheck({ sessionId, req: { checkId, action: 'roll' } }));
+    await assert.rejects(ctx.orchestrator.rerollLastTurn({ sessionId, req: {} }));
+    assert.equal(mockLlm.recordedCalls.length, callCount);
+
     const resolveRes = await fetch(`${baseUrl}/api/sessions/${sessionId}/checks/resolve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         checkId: actBody.session.pendingPublicCheck!.checkId,
-        action: 'roll',
+        action: 'confirm',
       }),
     });
     assert.equal(resolveRes.status, 200);
@@ -508,6 +525,9 @@ describe('packages/server end-to-end integration (Mock LLM + node:sqlite)', () =
     assert.equal(resolvedBody.session.pendingPublicCheck, null);
     const lastMsg = resolvedBody.session.messages.at(-1);
     assert.equal(lastMsg?.publicCheckResults.length, 1);
+    assert.deepEqual(lastMsg?.publicCheckResults[0], paused.pendingRoll?.result);
+    assert.ok(mockLlm.recordedCalls.at(-1)?.messages.some(m => m.content === paused.messages.at(-1)?.content));
+    assert.equal(resolvedBody.session.pendingRoll, undefined);
   });
 
   it('isolates companion sub-agent context from KP truth and supports SSE streaming + branch rewind', async () => {
@@ -575,65 +595,81 @@ describe('packages/server end-to-end integration (Mock LLM + node:sqlite)', () =
     assert.ok(rewound.session.branches.some((b) => b.label === '手动存档点A'));
   });
 
-  it('supports push roll and spend_luck actions on pending public checks', async () => {
-    mockLlm.nextResponseFactory = () => ({
-      content: `<kp_actions>{"requestPublicCheck": {"actorId": "investigator_1", "actorName": "陈默", "kind": "skill", "skillId": "locksmith", "skillName": "锁匠", "targetValue": 40, "difficulty": "regular", "pushable": true, "canSpendLuck": true, "reason": "撬开旧门锁"}}</kp_actions>
-<narrative>铁锁锈蚀严重，需要锁匠检定。</narrative>`,
-    });
+  it('persists failures, enforces push/luck restrictions and keeps dice on KP rewrites', async () => {
+    const resolve = (checkId: string, action: 'roll' | 'push' | 'spend_luck' | 'confirm', luckAmount?: number) =>
+      ctx.orchestrator.resolvePublicCheck({ sessionId, req: { checkId, action, luckAmount } });
 
-    const act1 = await fetch(`${baseUrl}/api/sessions/${sessionId}/action`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ input: '我尝试撬开门锁。' }),
-    });
-    const b1 = (await act1.json()) as { session: PublicSessionState };
-    assert.ok(b1.session.pendingPublicCheck);
+    async function failedRoll() {
+      mockLlm.nextResponseFactory = () => ({
+        content: '<narrative>请检定。</narrative><kp_actions>{"requestPublicCheck":{"skillName":"锁匠","targetValue":40,"reason":"开锁"}}</kp_actions>',
+      });
+      const { session } = await ctx.orchestrator.handlePlayerAction({ sessionId, input: '开锁' });
+      const checkId = session.pendingPublicCheck!.checkId;
+      await assert.rejects(resolve(checkId, 'push'));
+      await assert.rejects(resolve(checkId, 'spend_luck', 5));
+      await assert.rejects(resolve(checkId, 'confirm'));
+      // Seed a known failed die in the temporary database, never in the client request.
+      const snap = ctx.db.getCurrentSnapshot(sessionId)!;
+      snap.gameState.pendingRoll = {
+        directives: ['private'], luckCost: 5,
+        result: {
+          checkId, request: snap.gameState.pendingPublicCheck!, rolledValue: 45,
+          diceDetail: { unitsDie: 5, tensDice: [4], chosenTens: 4 }, effectiveThreshold: 40,
+          success: false, outcomeLevel: 'failure', luckSpent: 0, isPushed: false,
+          timestamp: new Date().toISOString(),
+        },
+      };
+      ctx.db.updateCurrentBranchInPlace(snap);
+      mockLlm.nextResponseFactory = () => ({ content: '<narrative>结算。</narrative>' });
+      return checkId;
+    }
 
-    mockLlm.nextResponseFactory = () => ({
-      content: '<narrative>你孤注一掷再次发力，锁舌发出清脆的弹响。</narrative>',
-    });
-    const pushRes = await fetch(`${baseUrl}/api/sessions/${sessionId}/checks/resolve`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        checkId: b1.session.pendingPublicCheck!.checkId,
-        action: 'push',
-        pushJustification: '用备用铁丝加力硬撬',
-      }),
-    });
-    assert.equal(pushRes.status, 200);
-    const pushed = (await pushRes.json()) as { session: PublicSessionState };
-    assert.equal(pushed.session.messages.at(-1)?.publicCheckResults[0]?.isPushed, true);
+    const first = await failedRoll();
+    const pushed = (await resolve(first, 'push')).session.pendingRoll!;
+    assert.equal(pushed.originalValue, 45);
+    assert.equal(pushed.result.isPushed, true);
+    assert.ok(!JSON.stringify(pushed).includes('private'));
+    await assert.rejects(resolve(first, 'push'));
+    await assert.rejects(resolve(first, 'spend_luck'));
+    const final = await resolve(first, 'confirm');
+    assert.deepEqual(final.session.messages.at(-1)?.publicCheckResults[0], pushed.result);
+    await assert.rejects(resolve(first, 'confirm'));
 
-    // Next check: spend luck explicitly
-    mockLlm.nextResponseFactory = () => ({
-      content: `<kp_actions>{"requestPublicCheck": {"actorId": "investigator_1", "actorName": "陈默", "kind": "skill", "skillId": "spot_hidden", "skillName": "侦查", "targetValue": 65, "difficulty": "regular", "canSpendLuck": true, "reason": "检查门后痕迹"}}</kp_actions>
-<narrative>门后光线昏暗。</narrative>`,
-    });
-    const act2 = await fetch(`${baseUrl}/api/sessions/${sessionId}/action`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ input: '我检查门后。' }),
-    });
-    const b2 = (await act2.json()) as { session: PublicSessionState };
-    const luckBefore = b2.session.investigator.derived.luck;
+    const second = await failedRoll();
+    const luckBefore = ctx.orchestrator.getPublicSession(sessionId).session.investigator.derived.luck;
+    await assert.rejects(resolve(second, 'spend_luck', 1));
+    const lucked = (await resolve(second, 'spend_luck', 5)).session;
+    assert.equal(lucked.pendingRoll?.result.rolledValue, 40);
+    assert.equal(lucked.pendingRoll?.result.diceDetail.unitsDie, 5);
+    assert.equal(lucked.investigator.derived.luck, luckBefore);
+    await assert.rejects(resolve(second, 'push'));
+    const confirmed = await resolve(second, 'confirm');
+    assert.equal(confirmed.session.investigator.derived.luck, luckBefore - 5);
+    const rewrite = await ctx.orchestrator.rerollLastTurn({ sessionId, req: {} });
+    assert.equal(rewrite.session.investigator.derived.luck, luckBefore - 5);
+    assert.deepEqual(rewrite.session.messages.at(-1)?.publicCheckResults[0], lucked.pendingRoll?.result);
+  });
 
+  it('pauses SAN rolls without allowing luck or a push, then applies the loss once', async () => {
     mockLlm.nextResponseFactory = () => ({
-      content: '<narrative>凭借一点运气，你发现了门框内侧的刮痕。</narrative>',
+      content: '<narrative>检定理智。</narrative><kp_actions>{"requestPublicCheck":{"kind":"san","targetValue":50,"reason":"目击","sanLossOnSuccess":"1","sanLossOnFailure":"1"}}</kp_actions>',
     });
-    const luckRes = await fetch(`${baseUrl}/api/sessions/${sessionId}/checks/resolve`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        checkId: b2.session.pendingPublicCheck!.checkId,
-        action: 'spend_luck',
-        luckAmount: 5,
-      }),
-    });
-    assert.equal(luckRes.status, 200);
-    const lucked = (await luckRes.json()) as { session: PublicSessionState };
-    assert.equal(lucked.session.investigator.derived.luck, luckBefore - 5);
-    assert.equal(lucked.session.messages.at(-1)?.publicCheckResults[0]?.luckSpent, 5);
+    const { session } = await ctx.orchestrator.handlePlayerAction({ sessionId, input: '抬头看' });
+    const checkId = session.pendingPublicCheck!.checkId;
+    const resolve = (action: 'roll' | 'confirm' | 'spend_luck' | 'push') =>
+      ctx.orchestrator.resolvePublicCheck({ sessionId, req: { action, checkId } });
+    const paused = (await resolve('roll')).session;
+    assert.equal(paused.investigator.derived.san, session.investigator.derived.san);
+    assert.equal(paused.pendingRoll?.result.sanLost, 1);
+    assert.equal(paused.pendingRoll?.luckCost, undefined);
+    await assert.rejects(resolve('spend_luck'));
+    await assert.rejects(resolve('push'));
+    mockLlm.nextResponseFactory = () => ({ content: '<narrative>你缓了缓神。</narrative>' });
+    const [accepted, duplicate] = await Promise.allSettled([resolve('confirm'), resolve('confirm')]);
+    assert.equal(accepted.status, 'fulfilled');
+    assert.equal(duplicate.status, 'rejected');
+    assert.equal(ctx.orchestrator.getPublicSession(sessionId).session.investigator.derived.san,
+      session.investigator.derived.san - 1);
   });
 
   it('auto-downgrades OpenAiCompatibleClient from native_tools to structured_tags when proxy rejects tools', async () => {
@@ -1028,6 +1064,9 @@ describe('packages/server end-to-end integration (Mock LLM + node:sqlite)', () =
           ],
         };
       }
+      assert.doesNotMatch(req.messages[0]!.content, /随身物品: .*雾港旅游手册/);
+      assert.match(req.messages.at(-1)!.content, /尚未入账/);
+      assert.match(req.messages.at(-1)!.content, /获得物品：雾港旅游手册/);
       // Pass 2 must have tools disabled
       assert.equal(req.tools, undefined);
       return {
@@ -1059,6 +1098,22 @@ describe('packages/server end-to-end integration (Mock LLM + node:sqlite)', () =
     const emptyMsg = emptyBody.session.messages.at(-1);
     assert.equal(emptyMsg?.isFallback, true);
     assert.ok(emptyMsg?.fallbackReason?.includes('parse_empty'));
+  });
+
+  it('discards changes without prose and accepts native narration before applying items', async () => {
+    const item = { name: '蓝色纸条', category: 'document' };
+    const tool = (playerNarrative?: string) => ({
+      id: 'patch', name: 'apply_state_patch',
+      argumentsJson: JSON.stringify({ playerNarrative, grantCustomItems: [item] }),
+    });
+    mockLlm.nextResponseFactory = req => ({ content: '', toolCalls: req.tools ? [tool()] : [] });
+    const failed = await ctx.orchestrator.handlePlayerAction({ sessionId, input: '拿起纸条' });
+    assert.equal(failed.session.messages.at(-1)?.isFallback, true);
+    assert.ok(!failed.session.investigator.inventory.some(i => i.name === item.name));
+    mockLlm.nextResponseFactory = () => ({ content: '', toolCalls: [tool('你收起蓝色纸条。')] });
+    const recovered = await ctx.orchestrator.rerollLastTurn({ sessionId, req: {} });
+    assert.equal(recovered.session.messages.at(-1)?.content, '你收起蓝色纸条。');
+    assert.equal(recovered.session.investigator.inventory.filter(i => i.name === item.name).length, 1);
   });
 
   it('supports manual state-sync with fuzzy Chinese name mapping, deduplication, and zero-spoiler diagnostics', async () => {
@@ -1116,6 +1171,23 @@ describe('packages/server end-to-end integration (Mock LLM + node:sqlite)', () =
     assert.ok(!diagDump.includes('终极黑幕代号XYZ'));
     assert.ok(!diagDump.includes('仅思考不说话'));
     assert.ok(!diagDump.includes('系统开局指令'));
+  });
+
+  it('retries a truncated sync once and ignores partial changes', async () => {
+    const limits: number[] = [];
+    mockLlm.nextResponseFactory = (req) => {
+      limits.push(req.maxTokens!);
+      return limits.length === 1
+        ? { content: '{"hpDelta":-4}', truncated: true }
+        : { content: '<think>{}</think>\n{}' };
+    };
+    const hp = ctx.orchestrator.getPublicSession(sessionId).session.investigator.derived.hp;
+    const res = await ctx.orchestrator.triggerStateSync(sessionId);
+    assert.equal(res.diagnosticsEntry.status, 'ok');
+    assert.equal(res.session.investigator.derived.hp, hp);
+    assert.equal(limits.length, 2);
+    assert.ok(limits[1]! > limits[0]! && limits[0]! > 900);
+    assert.equal(res.diagnosticsEntry.completionTokens, 240);
   });
 
   it('automatically runs silent background state-sync every stateSyncIntervalTurns', async () => {

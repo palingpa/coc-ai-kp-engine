@@ -51,7 +51,12 @@ function isBlockStart(line: string): boolean {
 }
 
 function parseBlocks(raw: string): MdBlock[] {
-  const lines = raw.replace(/\r\n?/g, '\n').split('\n');
+  // Some compatible models mix these formatting tags with Markdown. Never render raw HTML.
+  const lines = raw.replace(/\r\n?/g, '\n')
+    .replace(/<em>([^\n]*?)<\/em>/gi, '*$1*')
+    .replace(/<blockquote>([\s\S]*?)<\/blockquote>/gi, (_, body: string) =>
+      '\n> ' + body.trim().replaceAll('\n', '\n> ') + '\n')
+    .split('\n');
   const blocks: MdBlock[] = [];
   let i = 0;
 

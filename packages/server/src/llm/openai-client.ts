@@ -34,6 +34,7 @@ export function maskApiKey(apiKey: string): string {
 interface RawOpenAiResponse {
   model?: string;
   choices?: Array<{
+    finish_reason?: string;
     message?: {
       content?: string | Array<{ type?: string; text?: string }> | null;
       reasoning_content?: string | null;
@@ -258,6 +259,7 @@ export class OpenAiCompatibleClient implements LlmClient {
 
       return {
         content,
+        truncated: parsed.choices?.[0]?.finish_reason === 'length',
         toolCalls,
         usedMode: includeTools ? 'native_tools' : 'structured_tags',
         model: parsed.model ?? model,

@@ -351,6 +351,9 @@ export function applyLuckToCheck(
 ): LuckSpendResolution {
   const { request } = previousResult;
 
+  if (previousResult.isPushed || request.isPushed) {
+    return { ok: false, error: '孤注一掷后不能再消费幸运。' };
+  }
   if (request.kind === 'luck') {
     return { ok: false, error: '幸运检定不允许消耗幸运值买成功。' };
   }
@@ -449,6 +452,9 @@ export function performPushRoll(
 ): PushRollResolution {
   const { request } = previousResult;
 
+  if (previousResult.outcomeLevel === 'fumble') {
+    return { ok: false, error: '大失败不可孤注一掷。' };
+  }
   if (previousResult.success) {
     return { ok: false, error: '检定已经成功，无需孤注一掷。' };
   }

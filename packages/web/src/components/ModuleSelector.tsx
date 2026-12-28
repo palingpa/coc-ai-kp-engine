@@ -220,7 +220,7 @@ export function ModuleSelector({
                             disabled={deletingId === s.sessionId}
                             className="rounded border border-[#c43b47]/70 bg-[#c43b47]/20 px-2.5 py-1 text-[11px] font-medium text-[#ff9aa3] hover:bg-[#c43b47]/35"
                           >
-                            {deletingId === s.sessionId ? '销毁中...' : '确认销毁'}
+                            {deletingId === s.sessionId ? '销毁中...' : '销毁存档和便签'}
                           </button>
                           <button
                             type="button"

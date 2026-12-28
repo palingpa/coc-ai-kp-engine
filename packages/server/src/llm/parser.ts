@@ -17,10 +17,11 @@ export const KP_NATIVE_TOOLS: OpenAiToolDef[] = [
     function: {
       name: 'apply_state_patch',
       description:
-        'Update deterministic game state (clock, location, flags, clues, items, HP/MP/SAN deltas, NPC states, companion trust).',
+        'Write the player narrative first, then record deterministic game state (clock, location, flags, clues, items, HP/MP/SAN deltas, NPC states, companion trust).',
       parameters: {
         type: 'object',
         properties: {
+          playerNarrative: { type: 'string', description: '完整的玩家可见正文，先描写获得物品与发现线索的过程。' },
           advanceMinutes: { type: 'integer', minimum: 0, maximum: 720 },
           moveToLocationId: { type: 'string' },
           moveToSubAreaId: { type: 'string' },
@@ -132,9 +133,8 @@ function extractTag(text: string, tagName: string): string | null {
 function stripKnownTags(text: string): string {
   return text
     .replace(/<kp_thought>[\s\S]*?<\/kp_thought>/gi, '')
-    .replace(/<kp_actions>[\s\S]*?<\/kp_actions>/gi, '')
+    .replace(/<(\w+_actions)>[\s\S]*?<\/\1>/gi, '')
     .replace(/<state_patch>[\s\S]*?<\/state_patch>/gi, '')
-    .replace(/<suggested_actions>[\s\S]*?<\/suggested_actions>/gi, '')
     .replace(/<\/?narrative>/gi, '')
     .replace(/<\/?pl1_narrative>/gi, '')
     .trim();
@@ -219,7 +219,8 @@ export function parseKpOutput(
   let statePatch: KpStatePatch | undefined;
   let requestPublicCheck: PendingCheckInput | undefined;
   const requestSecretChecks: PendingCheckInput[] = [];
-  let suggestedActions: string[] | undefined;
+
+  let toolNarrative = '';
 
   // 1. Parse native tool calls if present
   for (const call of toolCalls) {
@@ -227,6 +228,9 @@ export function parseKpOutput(
     if (!args) continue;
 
     if (call.name === 'apply_state_patch') {
+      if (typeof args === 'object' && 'playerNarrative' in args && typeof args.playerNarrative === 'string') {
+        toolNarrative = args.playerNarrative.trim();
+      }
       const parsedPatch = KpStatePatchSchema.safeParse(args);
       if (parsedPatch.success) {
         statePatch = mergePatches(statePatch, parsedPatch.data);
@@ -279,18 +283,7 @@ export function parseKpOutput(
     }
   }
 
-  // 4. Parse <suggested_actions>
-  const suggestedRaw = extractTag(content, 'suggested_actions');
-  if (suggestedRaw) {
-    const parsedJson = safeJsonParse(suggestedRaw);
-    if (Array.isArray(parsedJson)) {
-      suggestedActions = parsedJson
-        .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-        .slice(0, 5);
-    }
-  }
-
-  // 5. Extract narrative (or fallback to stripped raw content / pure JSON envelope)
+  // 4. Extract narrative (or fallback to stripped raw content / pure JSON envelope)
   let playerNarrative =
     extractTag(content, 'narrative') ?? extractTag(content, 'pl1_narrative') ?? '';
 
@@ -319,18 +312,15 @@ export function parseKpOutput(
           if (c) requestSecretChecks.push(c);
         }
       }
-      if (Array.isArray(obj.suggestedActions) && !suggestedActions) {
-        suggestedActions = obj.suggestedActions
-          .filter((x): x is string => typeof x === 'string')
-          .slice(0, 5);
-      }
     }
   }
 
   if (!playerNarrative) {
-    playerNarrative = stripKnownTags(content);
+    const raw = stripKnownTags(content);
+    playerNarrative = /^(?:\x60{3}(?:json)?\s*)?\{/.test(raw) ? toolNarrative : raw || toolNarrative;
   }
 
+  playerNarrative = stripKnownTags(playerNarrative);
   const narrativeMissing = !playerNarrative;
   if (!playerNarrative) {
     playerNarrative = requestPublicCheck
@@ -344,12 +334,11 @@ export function parseKpOutput(
     requestPublicCheck,
     requestSecretChecks: requestSecretChecks.length > 0 ? requestSecretChecks : undefined,
     playerNarrative,
-    suggestedActions,
     narrativeMissing,
   };
 }
 
-function mergePatches(
+export function mergePatches(
   base: KpStatePatch | undefined,
   extra: KpStatePatch
 ): KpStatePatch {
