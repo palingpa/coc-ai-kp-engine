@@ -1,0 +1,104 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "shadow-opera",
+  "title": "暗影歌剧",
+  "subtitle": "The Shadow Opera",
+  "version": "1.0.0-local.1",
+  "author": "薄言（原作）；芙尔陌斯（原作地图、封面、排版）",
+  "license": "原作版权 © 2021, 2026 薄言；本目录为用户本地私人跑团适配，不授予再发行权。",
+  "ruleset": "CoC-7th",
+  "era": "1970s 美国",
+  "tags": [
+    "单人团",
+    "封闭空间调查",
+    "心理悬疑",
+    "身体恐怖"
+  ],
+  "publicSummary": "1970 年代美国。你在一个陌生房间醒来，发现自己的身体发生了难以解释的变化，身边还有一位素不相识的人留下的亲笔便笺。你将探索陌生而奢华的宅邸，找回失落的事实。原作为一名调查员设计。",
+  "playerCreationGuide": {
+    "publicHook": "你最后记得自己在 1976 年 7 月 2 日入睡。此刻醒来，却身处陌生的房间，似乎已有数月身孕，并有一位陌生的丈夫。",
+    "eraAndSetting": "角色生活于 1976 年美国或其他西方国家。",
+    "recommendedOccupations": [],
+    "recommendedSkills": [
+      "侦查",
+      "图书馆使用",
+      "神秘学",
+      "锁匠",
+      "意志",
+      "交涉类技能"
+    ],
+    "creationConstraints": [
+      "原作推荐体质健康、相貌端正的单身成年女性；同等条件的成年男性也适用。",
+      "单人调查，无 AI 同伴。角色不应预先知道陌生地点或人物。",
+      "内容提示：身体自主权受限、非自愿妊娠及生产、医疗恐怖、记忆与身份动摇。请确认接受这些题材；可要求淡出描写或暂停，不因此给角色惩罚。"
+    ],
+    "startingItemIds": []
+  },
+  "initialClock": {
+    "actId": "act1",
+    "day": 1,
+    "dateLabel": "日期待确认",
+    "minuteOfDay": 10,
+    "worldLayer": "default",
+    "loopCount": 0
+  },
+  "initialLocationId": "manor",
+  "initialSubAreaId": "bedroom",
+  "supportedFeatures": {
+    "hasInteractiveMaps": true,
+    "hasCompanions": false,
+    "hasMultiWorldLayers": false,
+    "hasLoopMechanics": false,
+    "hasCinemaCombatOption": true
+  },
+  "acts": [
+    {
+      "id": "act1",
+      "order": 1,
+      "title": "第一幕",
+      "publicTitle": "第一幕",
+      "playable": true,
+      "maxKpSpoilerTier": "L2",
+      "kpActOverview": "从陌生卧室醒来，逐步调查宅邸；现场线索仅支持表面故事，保持悬疑。严格按门锁和空间路径推进，不直接宣告身世。通过地窖、装置与关键事件完成后才切幕。"
+    },
+    {
+      "id": "act2",
+      "order": 2,
+      "title": "第二幕",
+      "publicTitle": "第二幕",
+      "playable": true,
+      "maxKpSpoilerTier": "L3",
+      "kpActOverview": "从刚结束的医疗事件继续，按玩家选择脱身、探索、对峙及作出选择。不能将守秘人掌握的真实背景直接告诉调查员；以实际所见、证词及矛盾为依据。"
+    },
+    {
+      "id": "interlude",
+      "order": 3,
+      "title": "幕间",
+      "publicTitle": "幕间",
+      "playable": true,
+      "maxKpSpoilerTier": "L3",
+      "kpActOverview": "短暂的暂停场景；允许交谈和恢复，以玩家行动或主持人的必要救场进入下一幕。"
+    },
+    {
+      "id": "act3",
+      "order": 4,
+      "title": "第三幕",
+      "publicTitle": "第三幕",
+      "playable": true,
+      "maxKpSpoilerTier": "L3",
+      "kpActOverview": "从上一个关键场景恢复调查，处理交涉或危机，保留选择与检定结果。仅在满足结局条件时落幕。"
+    }
+  ],
+  "dataFiles": {
+    "maps": "data/maps.json",
+    "locations": "data/locations.json",
+    "npcs": "data/npcs.json",
+    "clues": "data/clues.json",
+    "items": "data/items.json",
+    "spells": "data/spells.json",
+    "events": "data/events.json",
+    "companions": "data/companions.json",
+    "rules": "data/rules.json",
+    "background": "data/background.json"
+  }
+}

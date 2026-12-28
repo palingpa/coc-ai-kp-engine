@@ -1,0 +1,199 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "box-of-desire",
+  "title": "欲望之箱",
+  "subtitle": "1994 丹海市 · CoC 7th 都市悬疑战役（Phase 1：序幕与第一幕）",
+  "version": "2.0.0-phase1",
+  "author": "SevereBD（保罗）｜引擎数据化编译：Phase 1 MVP",
+  "license": "CC BY-NC 4.0（引擎与模组数据解耦；仅供个人非商业跑团体验）",
+  "ruleset": "CoC-7th",
+  "era": "1994年春 · 中国辽宁省架空沿海城市（丹海市）",
+  "tags": [
+    "现代中国",
+    "1990s",
+    "都市悬疑",
+    "多势力博弈",
+    "克苏鲁神话",
+    "战役模组",
+    "单人化适配"
+  ],
+  "publicSummary": "一九九四年春，改革开放的洪流席卷辽宁沿海城市丹海。这座昔日的渔农小镇借着五大明星企业的腾飞一跃成为暴富都市，街头充斥着下海淘金的流动人口、狂热的股市、港台录像带与霓虹夜色。市井间流传着一个令无数人痴迷的传说——五大企业各自掌管着一只神奇的“许愿箱”。你将以一名特殊的调查员视角醒来，与居住在同一小区的三位同行者一道，卷入这座欲望之城水面之下的暗流。",
+  "playerCreationGuide": {
+    "publicHook": "你将扮演“调查员 1”。你无需为自己编写过往履历、亲友关系或来到丹海市的理由——故事开始时，你处于记忆缺失状态，但完整保留了普通成年人的常识、语言能力，以及你在建卡时分配的全部职业与兴趣技能。",
+    "eraAndSetting": "1994 年春季，中国辽宁省丹海市。改革开放深化期，BP 机、大哥大、录像带厅、证券交易所、下海潮与流动人口交织，物质狂飙而秩序暗流涌动。模组包含高烈度心理冲击、社会阴暗面与危险对抗，请做好理智与生存考验的心理准备。",
+    "recommendedOccupations": [
+      "私家侦探",
+      "刑警 / 警探",
+      "记者",
+      "退伍军人 / 退伍特种兵",
+      "律师",
+      "医生"
+    ],
+    "recommendedSkills": [
+      "射击（手枪）",
+      "侦查",
+      "聆听",
+      "心理学",
+      "话术 / 说服",
+      "闪避",
+      "汽车驾驶",
+      "锁匠 / 潜行"
+    ],
+    "creationConstraints": [
+      "性别必须为男性。",
+      "姓名自由设定（建议贴合 1994 年中国本土语境）。",
+      "背景留白：开局处于失忆状态，不自带丹海市本地熟人或额外背景资源。",
+      "强烈建议初始意志（POW）不低于 60，以应对战役级高烈度理智检定。",
+      "无需提前购买随身装备，开局进入首场剧情后系统将自动发放与你处境相符的初始物品。"
+    ],
+    "defaultResidence": "丹海市东区 · 和平家园小区（租住独居）",
+    "startingItemIds": [
+      "item_enchanted_pistol",
+      "item_standard_pistol",
+      "item_ho1_ids",
+      "item_ho1_driver_license",
+      "item_ho1_keys",
+      "item_shovel",
+      "item_pager",
+      "item_handcuffs"
+    ]
+  },
+  "initialClock": {
+    "actId": "act0_intro",
+    "day": 0,
+    "dateLabel": "1994年3月31日 周四",
+    "minuteOfDay": 1260,
+    "worldLayer": "primary",
+    "loopCount": 0
+  },
+  "initialLocationId": "loc_orchard",
+  "supportedFeatures": {
+    "hasInteractiveMaps": true,
+    "hasCompanions": true,
+    "hasMultiWorldLayers": true,
+    "hasLoopMechanics": true,
+    "hasCinemaCombatOption": true
+  },
+  "acts": [
+    {
+      "id": "act0_intro",
+      "order": 0,
+      "title": "导入：3月31日周四",
+      "publicTitle": "序幕 · 失忆之夜",
+      "playable": true,
+      "maxKpSpoilerTier": "L2",
+      "kpActOverview": "调查员 1 在丹海东郊废弃柿子园失忆醒来，面前是被自己用附魔手枪射杀的翟远虑尸体与土坑。引导玩家检查现场、搜身获翟远虑随身物，借果园外夏利轿车与 375 路站牌地图返回和平家园住处。在家中通过读杂志解锁丹海市公开常识与基础地图，拆看茶几上李布罗的宴会委托，并搜索卧室文件袋获取翟/刘档案与手绘五方地图。入睡后自动进入第一幕（1994年4月1日）。严禁提前剧透夺舍、双宇宙、黑箱之神等终极黑幕。",
+      "redactRules": [
+        {
+          "terms": [
+            "黑箱宇宙",
+            "外在宇宙",
+            "混沌种子",
+            "黑箱之神",
+            "犹格索托斯",
+            "犹格·索托斯",
+            "阿萨托斯",
+            "奈亚拉托提普",
+            "占据术",
+            "夺舍",
+            "银匙之门",
+            "神墓",
+            "轮回"
+          ],
+          "allowIfFlag": "flag_outer3_truth_revealed"
+        },
+        {
+          "terms": [
+            "何廷枢"
+          ],
+          "allowIfFlag": "flag_heard_he_tingshu"
+        }
+      ]
+    },
+    {
+      "id": "act1_blood_frog",
+      "order": 1,
+      "title": "第一幕：4月1日周五（血蛙庆典）",
+      "publicTitle": "第一幕 · 庆典前夜",
+      "playable": true,
+      "maxKpSpoilerTier": "L2",
+      "kpActOverview": "第一幕分为三段：1）第一次 4 月 1 日（loopCount=0, worldLayer=primary）：白天让玩家熟悉丹海市，严控剧透，傍晚 18:00 强制引导前往长角号参加丹海石油开业庆典，结识其余三位调查员与胡成，必触发危机事件【血蛙庆典】团灭；2）异境插曲（worldLayer=outer_1）：四人在青帝之室废墟醒来，物品重置为开局状态，调查员 4 被调查员 1 手铐拷住，调查员 1 脑内触发静默意志对抗（绝不开口对话！），查报纸与英文报告后经隧道塌方爬上证券交易所地表，直面末日红云与伟大存在降临必杀；3）第二次及以上 4 月 1 日（loopCount>=1, worldLayer=primary）：半开放自由调查，开放早/中/晚行动与三位 AI 队友 BP 机协查邀约、HO1 轩辕侦探事务所个人线、9 条小广告支线与 4 条官方破局路线（或保底保住调查员 4 存活）。成功化解 4.1 晚危机并度过午夜后，触发 Phase 1 优雅收束节点并保存全部状态。",
+      "redactRules": [
+        {
+          "terms": [
+            "黑箱宇宙",
+            "外在宇宙",
+            "混沌种子",
+            "黑箱之神",
+            "犹格索托斯",
+            "犹格·索托斯",
+            "奈亚拉托提普",
+            "占据术",
+            "夺舍",
+            "银匙之门",
+            "神墓",
+            "核弹",
+            "死神天降",
+            "灵魂挽歌"
+          ],
+          "allowIfFlag": "flag_outer3_truth_revealed"
+        },
+        {
+          "terms": [
+            "血蛙庆典"
+          ],
+          "allowIfFlag": "flag_act1_pass1_survived_outer1"
+        },
+        {
+          "terms": [
+            "阿萨托斯"
+          ],
+          "allowIfFlag": "flag_heard_azathoth_name"
+        }
+      ],
+      "phaseEndNotice": "第一幕已完整通关！4 月 1 日的致命危机已被化解，你在丹海市迈出的第一步已经深刻改变了某些人的命运。你的人物卡、所有线索笔记、背包物品、世界事件分支与三位同行者的信任状态已安全保存至本地存档。当前为 Phase 1 MVP 版本，待后续章节模组包解锁后，即可从 4 月 2 日清晨无缝继续这场未竟的调查。"
+    },
+    {
+      "id": "act2_placeholder",
+      "order": 2,
+      "title": "第二幕：4月2日周六（后续章节预留）",
+      "publicTitle": "第二幕 · 待解锁",
+      "playable": false,
+      "maxKpSpoilerTier": "L2",
+      "kpActOverview": "Phase 2 待编译内容（4月2日全量沙盒与外在宇宙2）。",
+      "redactRules": []
+    },
+    {
+      "id": "act3_placeholder",
+      "order": 3,
+      "title": "第三幕：4月3日周日（后续章节预留）",
+      "publicTitle": "第三幕 · 待解锁",
+      "playable": false,
+      "maxKpSpoilerTier": "L3",
+      "kpActOverview": "Phase 2 待编译内容（4月3日全量沙盒与外在宇宙3）。",
+      "redactRules": []
+    },
+    {
+      "id": "act4_placeholder",
+      "order": 4,
+      "title": "终章：4月4日周一（后续章节预留）",
+      "publicTitle": "终章 · 待解锁",
+      "playable": false,
+      "maxKpSpoilerTier": "L3",
+      "kpActOverview": "Phase 2 待编译内容（4月4日终局与三大结局）。",
+      "redactRules": []
+    }
+  ],
+  "dataFiles": {
+    "maps": "data/maps.json",
+    "locations": "data/locations.json",
+    "npcs": "data/npcs.json",
+    "clues": "data/clues.json",
+    "items": "data/items.json",
+    "spells": "data/spells.json",
+    "events": "data/events.json",
+    "companions": "data/companions.json",
+    "rules": "data/rules.json",
+    "background": "data/background.json"
+  }
+}

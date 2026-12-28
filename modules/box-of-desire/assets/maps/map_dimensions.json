@@ -1,0 +1,135 @@
+{
+    "packId":  "box-of-desire",
+    "generatedAt":  "2026-12-26T17:53:09.4147518Z",
+    "totalCount":  16,
+    "maps":  [
+                 {
+                     "fileName":  "danhai_pl.jpg",
+                     "relativePath":  "public/danhai_pl.jpg",
+                     "visibility":  "public",
+                     "width":  2211,
+                     "height":  1808,
+                     "sizeBytes":  377692
+                 },
+                 {
+                     "fileName":  "白帝少昊之室.png",
+                     "relativePath":  "public/白帝少昊之室.png",
+                     "visibility":  "public",
+                     "width":  452,
+                     "height":  500,
+                     "sizeBytes":  29820
+                 },
+                 {
+                     "fileName":  "东部码头区.png",
+                     "relativePath":  "public/东部码头区.png",
+                     "visibility":  "public",
+                     "width":  762,
+                     "height":  356,
+                     "sizeBytes":  26310
+                 },
+                 {
+                     "fileName":  "广播塔.png",
+                     "relativePath":  "public/广播塔.png",
+                     "visibility":  "public",
+                     "width":  932,
+                     "height":  499,
+                     "sizeBytes":  84741
+                 },
+                 {
+                     "fileName":  "国企工厂.png",
+                     "relativePath":  "public/国企工厂.png",
+                     "visibility":  "public",
+                     "width":  561,
+                     "height":  359,
+                     "sizeBytes":  31229
+                 },
+                 {
+                     "fileName":  "海牛号.png",
+                     "relativePath":  "public/海牛号.png",
+                     "visibility":  "public",
+                     "width":  1004,
+                     "height":  699,
+                     "sizeBytes":  55908
+                 },
+                 {
+                     "fileName":  "黑帝颛顼之室.png",
+                     "relativePath":  "public/黑帝颛顼之室.png",
+                     "visibility":  "public",
+                     "width":  452,
+                     "height":  500,
+                     "sizeBytes":  38312
+                 },
+                 {
+                     "fileName":  "黑帆水产市场.png",
+                     "relativePath":  "public/黑帆水产市场.png",
+                     "visibility":  "public",
+                     "width":  943,
+                     "height":  730,
+                     "sizeBytes":  63112
+                 },
+                 {
+                     "fileName":  "青帝太昊之室.png",
+                     "relativePath":  "public/青帝太昊之室.png",
+                     "visibility":  "public",
+                     "width":  452,
+                     "height":  500,
+                     "sizeBytes":  35778
+                 },
+                 {
+                     "fileName":  "市政厅.png",
+                     "relativePath":  "public/市政厅.png",
+                     "visibility":  "public",
+                     "width":  557,
+                     "height":  344,
+                     "sizeBytes":  18384
+                 },
+                 {
+                     "fileName":  "西部码头区.png",
+                     "relativePath":  "public/西部码头区.png",
+                     "visibility":  "public",
+                     "width":  863,
+                     "height":  429,
+                     "sizeBytes":  42341
+                 },
+                 {
+                     "fileName":  "仙山制药.png",
+                     "relativePath":  "public/仙山制药.png",
+                     "visibility":  "public",
+                     "width":  1076,
+                     "height":  449,
+                     "sizeBytes":  66138
+                 },
+                 {
+                     "fileName":  "炎帝神农之室.png",
+                     "relativePath":  "public/炎帝神农之室.png",
+                     "visibility":  "public",
+                     "width":  453,
+                     "height":  514,
+                     "sizeBytes":  39542
+                 },
+                 {
+                     "fileName":  "长角号.png",
+                     "relativePath":  "public/长角号.png",
+                     "visibility":  "public",
+                     "width":  1004,
+                     "height":  690,
+                     "sizeBytes":  52988
+                 },
+                 {
+                     "fileName":  "长生保健品.png",
+                     "relativePath":  "public/长生保健品.png",
+                     "visibility":  "public",
+                     "width":  726,
+                     "height":  660,
+                     "sizeBytes":  64544
+                 },
+                 {
+                     "fileName":  "danhai_kp.jpg",
+                     "relativePath":  "kp_internal/danhai_kp.jpg",
+                     "visibility":  "kp_only",
+                     "width":  2211,
+                     "height":  1808,
+                     "sizeBytes":  618130
+                 }
+             ]
+}
